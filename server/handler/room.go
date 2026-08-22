@@ -53,6 +53,9 @@ func (h *RoomHandler) Create(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "create room failed"})
 		return
 	}
+	if err := h.DB.AddRoomMember(c.Request.Context(), room.ID, room.CreatorID); err != nil {
+		log.Printf("add room member error: %v", err)
+	}
 	c.JSON(http.StatusCreated, room)
 }
 
@@ -81,9 +84,15 @@ func (h *RoomHandler) Delete(c *gin.Context) {
 
 func (h *RoomHandler) Join(c *gin.Context) {
 	roomID := c.Param("id")
+	userID := c.GetString("user_id")
 	room, err := h.DB.GetRoomByID(c.Request.Context(), roomID)
 	if err != nil || room == nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "room not found"})
+		return
+	}
+	if err := h.DB.AddRoomMember(c.Request.Context(), room.ID, userID); err != nil {
+		log.Printf("add room member error: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "join room failed"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"room": room})
@@ -102,6 +111,12 @@ func (h *RoomHandler) JoinByCode(c *gin.Context) {
 	room, err := h.DB.GetRoomByInviteCode(c.Request.Context(), code)
 	if err != nil || room == nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "room not found"})
+		return
+	}
+	userID := c.GetString("user_id")
+	if err := h.DB.AddRoomMember(c.Request.Context(), room.ID, userID); err != nil {
+		log.Printf("add room member error: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "join room failed"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"room": room})

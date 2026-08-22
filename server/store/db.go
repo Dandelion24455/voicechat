@@ -43,8 +43,25 @@ func (db *DB) Migrate(ctx context.Context) error {
 			invite_code TEXT UNIQUE,
 			created_at TIMESTAMPTZ DEFAULT NOW()
 		);
+		CREATE TABLE IF NOT EXISTS room_members (
+			room_id TEXT REFERENCES rooms(id) ON DELETE CASCADE,
+			user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+			joined_at TIMESTAMPTZ DEFAULT NOW(),
+			PRIMARY KEY (room_id, user_id)
+		);
+		CREATE TABLE IF NOT EXISTS friendships (
+			id TEXT PRIMARY KEY,
+			requester_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			addressee_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			status TEXT NOT NULL DEFAULT 'pending',
+			created_at TIMESTAMPTZ DEFAULT NOW(),
+			UNIQUE (requester_id, addressee_id)
+		);
 		ALTER TABLE users ADD COLUMN IF NOT EXISTS player_id TEXT UNIQUE;
 		ALTER TABLE rooms ADD COLUMN IF NOT EXISTS invite_code TEXT UNIQUE;
+		INSERT INTO room_members (room_id, user_id)
+		SELECT id, creator_id FROM rooms WHERE creator_id IS NOT NULL
+		ON CONFLICT DO NOTHING;
 	`)
 	return err
 }

@@ -35,9 +35,20 @@ func (db *DB) ListRooms(ctx context.Context) ([]model.Room, error) {
 	return rooms, nil
 }
 
+func (db *DB) AddRoomMember(ctx context.Context, roomID, userID string) error {
+	_, err := db.Pool.Exec(ctx,
+		"INSERT INTO room_members (room_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+		roomID, userID,
+	)
+	return err
+}
+
 func (db *DB) ListRoomsByUser(ctx context.Context, userID string) ([]model.Room, error) {
 	rows, err := db.Pool.Query(ctx,
-		"SELECT id, name, creator_id, COALESCE(invite_code,''), created_at FROM rooms WHERE creator_id=$1 ORDER BY created_at DESC",
+		`SELECT r.id, r.name, r.creator_id, COALESCE(r.invite_code,''), r.created_at
+		 FROM rooms r
+		 JOIN room_members m ON m.room_id = r.id AND m.user_id = $1
+		 ORDER BY r.created_at DESC`,
 		userID,
 	)
 	if err != nil {

@@ -32,6 +32,7 @@ func main() {
 
 	authH := &handler.AuthHandler{DB: db, Cfg: cfg, Rdb: rdb}
 	roomH := &handler.RoomHandler{DB: db, Cfg: cfg}
+	friendH := &handler.FriendHandler{DB: db}
 	msH := &handler.MediasoupHandler{Cfg: cfg, DB: db}
 	healthH := &handler.HealthHandler{DB: db, Rdb: rdb}
 
@@ -70,6 +71,13 @@ func main() {
 			auth.POST("/rooms/:id/join", roomH.Join)
 			auth.POST("/rooms/join-by-code", roomH.JoinByCode)
 			auth.GET("/rooms/:id/token", msH.GetConnectionInfo)
+
+			auth.GET("/friends", friendH.List)
+			auth.POST("/friends/requests", friendH.SendRequest)
+			auth.GET("/friends/requests", friendH.ListRequests)
+			auth.POST("/friends/requests/:id/accept", friendH.AcceptRequest)
+			auth.DELETE("/friends/requests/:id", friendH.DeleteRequest)
+			auth.DELETE("/friends/:userId", friendH.Remove)
 			auth.GET("/mediasoup/:id", msH.ProxyMediasoupWS)
 			auth.GET("/ws/room/:id", func(c *gin.Context) {
 				hub.Handle(c)
