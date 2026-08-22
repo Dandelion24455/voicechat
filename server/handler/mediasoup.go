@@ -4,12 +4,14 @@ import (
 	"fmt"
 	"net/http"
 	"voicechat-server/config"
+	"voicechat-server/store"
 
 	"github.com/gin-gonic/gin"
 )
 
 type MediasoupHandler struct {
 	Cfg *config.Config
+	DB  *store.DB
 }
 
 func (h *MediasoupHandler) GetConnectionInfo(c *gin.Context) {
@@ -38,8 +40,15 @@ func (h *MediasoupHandler) GetConnectionInfo(c *gin.Context) {
 		wsURL = fmt.Sprintf("%s://%s:%s", proto, wsHost, wsPort)
 	}
 
+	room, err := h.DB.GetRoomByID(c.Request.Context(), roomID)
+	inviteCode := ""
+	if err == nil && room != nil {
+		inviteCode = room.InviteCode
+	}
+
 	c.JSON(http.StatusOK, gin.H{
 		"room":             roomID,
+		"invite_code":      inviteCode,
 		"mediasoup_ws_url": wsURL,
 		"token":            token,
 	})

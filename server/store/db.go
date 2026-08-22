@@ -23,6 +23,10 @@ func NewDB(host, port, user, pass, dbname string) (*DB, error) {
 	return &DB{Pool: pool}, nil
 }
 
+func (db *DB) Ping(ctx context.Context) error {
+	return db.Pool.Ping(ctx)
+}
+
 func (db *DB) Migrate(ctx context.Context) error {
 	_, err := db.Pool.Exec(ctx, `
 		CREATE TABLE IF NOT EXISTS users (

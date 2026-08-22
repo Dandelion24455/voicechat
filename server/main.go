@@ -32,14 +32,29 @@ func main() {
 
 	authH := &handler.AuthHandler{DB: db, Cfg: cfg, Rdb: rdb}
 	roomH := &handler.RoomHandler{DB: db, Cfg: cfg}
-	msH := &handler.MediasoupHandler{Cfg: cfg}
+	msH := &handler.MediasoupHandler{Cfg: cfg, DB: db}
+	healthH := &handler.HealthHandler{DB: db, Rdb: rdb}
 
 	hub := ws.NewHub(rdb)
 
 	r := gin.Default()
 	r.Use(middleware.CORS(cfg.AllowedOrigins))
+	r.GET("/api/health", healthH.Check)
+
+	// React SPA static files
+	r.Static("/assets", "/client/assets")
+	r.StaticFile("/rnnoise.wasm", "/client/rnnoise.wasm")
+	r.StaticFile("/rnnoise-processor.js", "/client/rnnoise-processor.js")
+
+	// SPA fallback: everything else → index.html
+	r.NoRoute(func(c *gin.Context) {
+		if len(c.Request.URL.Path) >= 4 && c.Request.URL.Path[:4] == "/api" {
+			c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
+			return
+		}
+		c.File("/client/index.html")
+	})
 	r.StaticFile("/", "/client/index.html")
-	r.StaticFile("/mediasoup-client.iife.js", "/client/mediasoup-client.iife.js")
 
 	api := r.Group("/api")
 	{

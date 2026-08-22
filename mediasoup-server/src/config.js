@@ -17,6 +17,12 @@ export const config = {
           mimeType: 'audio/opus',
           clockRate: 48000,
           channels: 2,
+          parameters: {
+            'useinbandfec': 1,
+            'usedtx': 0,
+            'minptime': 10,
+            'maxaveragebitrate': 32000,
+          },
         },
       ],
     },
@@ -25,7 +31,9 @@ export const config = {
       enableUdp: true,
       enableTcp: true,
       preferUdp: true,
-      initialAvailableOutgoingBitrate: 1000000,
+      initialAvailableOutgoingBitrate: 100000,
+      minimumAvailableOutgoingBitrate: 50000,
+      enableSctp: false,
     },
   },
 };

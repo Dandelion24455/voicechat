@@ -27,6 +27,7 @@ class Room {
     this.id = id;
     this.worker = worker;
     this.router = null;
+    this.audioLevelObserver = null;
     this.peers = new Map();
     this._init = null;
     console.log(`[room ${id}] created`);
@@ -38,6 +39,17 @@ class Room {
       this.router = await this.worker.createRouter({
         mediaCodecs: config.mediasoup.router.mediaCodecs,
       });
+      this.audioLevelObserver = await this.router.createAudioLevelObserver({
+        maxEntries: 1,
+        threshold: -80,
+        interval: 800,
+      });
+      this.audioLevelObserver.on('volumes', (volumes) => {
+        for (const vol of volumes) {
+          this.broadcast({ type: 'audioLevel', producerId: vol.producer.id, volume: vol.volume });
+        }
+      });
+      this.audioLevelObserver.on('silence', () => {});
       console.log(`[room ${this.id}] router ready`);
     })();
     return this._init;
@@ -70,6 +82,7 @@ class Room {
   }
 
   close() {
+    this.audioLevelObserver?.removeAllListeners();
     this.router?.close();
     this.peers.clear();
     console.log(`[room ${this.id}] closed`);
@@ -174,8 +187,19 @@ class Room {
     const transport = peer.producerTransport;
     if (!transport) throw new Error('no producer transport');
 
-    const producer = await transport.produce({ kind: msg.kind, rtpParameters: msg.rtpParameters });
+    const producer = await transport.produce({
+      kind: msg.kind,
+      rtpParameters: msg.rtpParameters,
+      codecOptions: {
+        opusStereo: false,
+        opusFec: true,
+        opusDtx: false,
+        opusMaxAverageBitrate: 32000,
+        opusMaxPlaybackRate: 48000,
+      },
+    });
     peer.producers.set(producer.id, producer);
+    await this.audioLevelObserver.addProducer({ producerId: producer.id });
 
     producer.observer.on('close', () => { peer.producers.delete(producer.id); });
 
