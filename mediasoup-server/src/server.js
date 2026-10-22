@@ -6,6 +6,10 @@ import { config } from './config.js';
 import { RoomManager } from './room.js';
 
 async function main() {
+  if (!config.jwtSecret) {
+    console.error('JWT_SECRET is required; set it in .env — never ship a default secret');
+    process.exit(1);
+  }
   const numWorkers = Math.min(os.cpus().length, config.maxWorkers || 4);
   console.log(`creating ${numWorkers} mediasoup workers...`);
 
@@ -45,7 +49,12 @@ async function main() {
       }
 
       try {
-        const claims = jwt.verify(token, config.jwtSecret);
+        const claims = jwt.verify(token, config.jwtSecret, { algorithms: ['HS256'] });
+        if (claims.roomId !== roomId) {
+          console.error(`token not scoped for room ${roomId}`);
+          cb(false, 403, 'not a member of this room');
+          return;
+        }
         info.req._auth = {
           userId: claims.user_id,
           playerId: claims.player_id,

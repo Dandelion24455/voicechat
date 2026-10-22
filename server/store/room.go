@@ -89,6 +89,15 @@ func (db *DB) GetRoomByInviteCode(ctx context.Context, code string) (*model.Room
 	return r, err
 }
 
+func (db *DB) IsRoomMember(ctx context.Context, roomID, userID string) (bool, error) {
+	var exists bool
+	err := db.Pool.QueryRow(ctx,
+		"SELECT EXISTS(SELECT 1 FROM room_members WHERE room_id=$1 AND user_id=$2)",
+		roomID, userID,
+	).Scan(&exists)
+	return exists, err
+}
+
 func (db *DB) DeleteRoom(ctx context.Context, id string, userID string) error {
 	tag, err := db.Pool.Exec(ctx,
 		"DELETE FROM rooms WHERE id=$1 AND creator_id=$2", id, userID,

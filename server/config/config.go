@@ -24,6 +24,11 @@ type Config struct {
 }
 
 func Load() *Config {
+	jwtSecret := os.Getenv("JWT_SECRET")
+	if jwtSecret == "" {
+		panic("JWT_SECRET is required; set it in .env — never ship a default secret")
+	}
+
 	origins := strings.Split(getEnv("ALLOWED_ORIGINS", ""), ",")
 	if len(origins) == 1 && origins[0] == "" {
 		origins = nil
@@ -43,7 +48,7 @@ func Load() *Config {
 		DBPass:            getEnv("DB_PASS", "voicechat"),
 		DBName:            getEnv("DB_NAME", "voicechat"),
 		RedisAddr:         getEnv("REDIS_ADDR", "localhost:6379"),
-		JWTSecret:         getEnv("JWT_SECRET", "jwt-secret-change-me"),
+		JWTSecret:         jwtSecret,
 		JWTExpiryHours:    jwtExpiry,
 		AllowedOrigins:    origins,
 		MediasoupWSHost:   getEnv("MEDIASOUP_WS_HOST", "localhost"),

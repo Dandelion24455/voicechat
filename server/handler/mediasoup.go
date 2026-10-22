@@ -2,11 +2,14 @@ package handler
 
 import (
 	"fmt"
+	"log"
 	"net/http"
+	"time"
 	"voicechat-server/config"
 	"voicechat-server/store"
 
 	"github.com/gin-gonic/gin"
+	"github.com/golang-jwt/jwt/v5"
 )
 
 type MediasoupHandler struct {
@@ -14,18 +17,44 @@ type MediasoupHandler struct {
 	DB  *store.DB
 }
 
+// mintMediasoupToken issues a short-lived, room-scoped JWT. The mediasoup
+// server verifies signature AND that the roomId claim matches the room being
+// connected, so a valid login token alone can no longer open any room.
+func mintMediasoupToken(cfg *config.Config, roomID, userID, playerID, username string) (string, error) {
+	now := time.Now()
+	claims := jwt.MapClaims{
+		"user_id":   userID,
+		"player_id": playerID,
+		"username":  username,
+		"roomId":    roomID,
+		"iat":       now.Unix(),
+		"exp":       now.Add(5 * time.Minute).Unix(),
+	}
+	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(cfg.JWTSecret))
+}
+
 func (h *MediasoupHandler) GetConnectionInfo(c *gin.Context) {
 	roomID := c.Param("id")
 
-	// Extract the raw JWT token from Authorization header for the client to use
-	// when connecting to the mediasoup WebSocket server
-	token := c.Query("token")
-	if token == "" {
-		token = c.GetHeader("Authorization")
-		if len(token) > 7 && token[:7] == "Bearer " {
-			token = token[7:]
-		}
+	userID := c.GetString("user_id")
+	member, err := h.DB.IsRoomMember(c.Request.Context(), roomID, userID)
+	if err != nil {
+		log.Printf("membership check room=%s user=%s: %v", roomID, userID, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "membership check failed"})
+		return
 	}
+	if !member {
+		c.JSON(http.StatusForbidden, gin.H{"error": "not a room member"})
+		return
+	}
+
+	scoped, err := mintMediasoupToken(h.Cfg, roomID, userID, c.GetString("player_id"), c.GetString("username"))
+	if err != nil {
+		log.Printf("mint mediasoup token: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "token issue failed"})
+		return
+	}
+
 
 	wsHost := h.Cfg.MediasoupWSHost
 	wsPort := h.Cfg.MediasoupWSPort
@@ -50,6 +79,6 @@ func (h *MediasoupHandler) GetConnectionInfo(c *gin.Context) {
 		"room":             roomID,
 		"invite_code":      inviteCode,
 		"mediasoup_ws_url": wsURL,
-		"token":            token,
+		"token":            scoped,
 	})
 }

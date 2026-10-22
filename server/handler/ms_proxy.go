@@ -8,6 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
+	"voicechat-server/middleware"
 )
 
 const (
@@ -16,21 +17,40 @@ const (
 	msProxyMaxLifetime   = 15 * time.Minute
 )
 
-var msUpgrader = websocket.Upgrader{
-	CheckOrigin:  func(r *http.Request) bool { return true },
-	ReadBufferSize:  4096,
-	WriteBufferSize: 4096,
-}
-
 var msDialer = websocket.Dialer{
 	HandshakeTimeout: msProxyDialTimeout,
 }
 
 func (h *MediasoupHandler) ProxyMediasoupWS(c *gin.Context) {
 	roomID := c.Param("id")
-	token := c.Query("token")
 
-	clientConn, err := msUpgrader.Upgrade(c.Writer, c.Request, nil)
+	userID := c.GetString("user_id")
+	member, err := h.DB.IsRoomMember(c.Request.Context(), roomID, userID)
+	if err != nil {
+		log.Printf("[ms-proxy] membership check room=%s user=%s: %v", roomID, userID, err)
+		c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "membership check failed"})
+		return
+	}
+	if !member {
+		log.Printf("[ms-proxy] denied room=%s user=%s: not a member", roomID, userID)
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "not a room member"})
+		return
+	}
+
+	scoped, err := mintMediasoupToken(h.Cfg, roomID, userID, c.GetString("player_id"), c.GetString("username"))
+	if err != nil {
+		log.Printf("[ms-proxy] mint token: %v", err)
+		c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "token issue failed"})
+		return
+	}
+
+	upgrader := websocket.Upgrader{
+		CheckOrigin:     middleware.OriginChecker(h.Cfg.AllowedOrigins),
+		ReadBufferSize:  4096,
+		WriteBufferSize: 4096,
+	}
+
+	clientConn, err := upgrader.Upgrade(c.Writer, c.Request, nil)
 	if err != nil {
 		return
 	}
@@ -42,7 +62,7 @@ func (h *MediasoupHandler) ProxyMediasoupWS(c *gin.Context) {
 		Path:   "/",
 	}
 	q := targetURL.Query()
-	q.Set("token", token)
+	q.Set("token", scoped)
 	q.Set("roomId", roomID)
 	targetURL.RawQuery = q.Encode()
 

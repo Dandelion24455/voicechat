@@ -4,9 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"log"
-	"net/http"
 	"sync"
 	"time"
+	"voicechat-server/middleware"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
@@ -15,10 +15,6 @@ import (
 
 const memberTTL = 3 * time.Minute
 const refreshInterval = 1 * time.Minute
-
-var upgrader = websocket.Upgrader{
-	CheckOrigin: func(r *http.Request) bool { return true },
-}
 
 type Client struct {
 	Conn     *websocket.Conn
@@ -46,15 +42,17 @@ type Member struct {
 }
 
 type Hub struct {
-	mu      sync.RWMutex
-	clients map[*Client]bool
-	rdb     *redis.Client
+	mu       sync.RWMutex
+	clients  map[*Client]bool
+	rdb      *redis.Client
+	upgrader websocket.Upgrader
 }
 
-func NewHub(rdb *redis.Client) *Hub {
+func NewHub(rdb *redis.Client, allowedOrigins []string) *Hub {
 	return &Hub{
-		clients: make(map[*Client]bool),
-		rdb:     rdb,
+		clients:  make(map[*Client]bool),
+		rdb:      rdb,
+		upgrader: websocket.Upgrader{CheckOrigin: middleware.OriginChecker(allowedOrigins)},
 	}
 }
 
@@ -64,7 +62,7 @@ func (hub *Hub) Handle(c *gin.Context) {
 	playerID := c.GetString("player_id")
 	username := c.GetString("username")
 
-	conn, err := upgrader.Upgrade(c.Writer, c.Request, nil)
+	conn, err := hub.upgrader.Upgrade(c.Writer, c.Request, nil)
 	if err != nil {
 		return
 	}

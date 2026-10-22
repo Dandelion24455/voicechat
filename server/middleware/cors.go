@@ -1,6 +1,44 @@
 package middleware
 
-import "github.com/gin-gonic/gin"
+import (
+	"net/http"
+	"net/url"
+
+	"github.com/gin-gonic/gin"
+)
+
+// OriginChecker validates Origin headers for WebSocket upgrades. A non-empty
+// origin must be on the allowlist; an empty allowlist only permits localhost
+// development clients.
+func OriginChecker(allowedOrigins []string) func(r *http.Request) bool {
+	allowMap := make(map[string]bool)
+	for _, o := range allowedOrigins {
+		allowMap[o] = true
+	}
+
+	return func(r *http.Request) bool {
+		origin := r.Header.Get("Origin")
+		if origin == "" {
+			return true // non-browser client (curl, proxy dials)
+		}
+		if allowMap[origin] {
+			return true
+		}
+		if len(allowMap) == 0 && isLocalOrigin(origin) {
+			return true // dev fallback, no allowlist configured
+		}
+		return false
+	}
+}
+
+func isLocalOrigin(origin string) bool {
+	u, err := url.Parse(origin)
+	if err != nil {
+		return false
+	}
+	h := u.Hostname()
+	return h == "localhost" || h == "127.0.0.1"
+}
 
 func CORS(allowedOrigins []string) gin.HandlerFunc {
 	allowMap := make(map[string]bool)
@@ -10,8 +48,7 @@ func CORS(allowedOrigins []string) gin.HandlerFunc {
 
 	return func(c *gin.Context) {
 		origin := c.Request.Header.Get("Origin")
-		// Empty allowMap = allow all (dev mode fallback)
-		if len(allowMap) == 0 || allowMap[origin] {
+		if allowMap[origin] {
 			c.Header("Access-Control-Allow-Origin", origin)
 			c.Header("Access-Control-Allow-Credentials", "true")
 		}

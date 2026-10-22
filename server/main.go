@@ -36,7 +36,7 @@ func main() {
 	msH := &handler.MediasoupHandler{Cfg: cfg, DB: db}
 	healthH := &handler.HealthHandler{DB: db, Rdb: rdb}
 
-	hub := ws.NewHub(rdb)
+	hub := ws.NewHub(rdb, cfg.AllowedOrigins)
 
 	r := gin.Default()
 	r.Use(middleware.CORS(cfg.AllowedOrigins))
