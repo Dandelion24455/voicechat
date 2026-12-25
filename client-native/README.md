@@ -1,4 +1,6 @@
-# Puff 原生语音原型
+# Puff Windows 原生语音客户端
+
+[迭代记录](CHANGELOG.md) · [兼容性计划](COMPATIBILITY.md) · [Windows x64 便携版](prebuilt/windows-x64/) · [设计预览](Puff-preview.html)
 
 本目录是独立的 Rust 原生语音客户端。Windows x64 桌面窗口使用 Win32、Direct2D 和 DirectWrite，与控制台模式共用 REST、WebSocket、Opus 和 mediasoup UDP 语音内核。运行时不需要浏览器、WebView、Node 或 Go。Apple Silicon macOS 可用于命令行回归测试。
 
@@ -12,7 +14,7 @@ Windows 原生编译可使用安装了 Visual Studio C++ 桌面工具、Windows 
 .\build-windows.ps1
 ```
 
-脚本会测试、构建并运行 --help 检查。程序生成在 target/x86_64-pc-windows-msvc/release/puff.exe。旧 prebuilt 目录为原 GNU 版控制台快照，不包含 GUI。若 Opus 卡在 MSBuild，可在当前 PowerShell 设置 `$env:CARGO_BUILD_JOBS='1'` 和 `$env:MSBUILDDISABLENODEREUSE='1'` 再试。
+脚本会测试、构建并运行 --help 检查。程序生成在 target/x86_64-pc-windows-msvc/release/puff.exe。prebuilt 根目录的旧程序为原 GNU 版控制台快照，不包含 GUI。若 Opus 卡在 MSBuild，可在当前 PowerShell 设置 `$env:CARGO_BUILD_JOBS='1'` 和 `$env:MSBUILDDISABLENODEREUSE='1'` 再试。
 
 两项独立的 Windows 集成测试需要可交互的桌面、本机回环网络和测试凭据存储。测试使用专用凭据名、临时注册表项和模拟 HTTP 响应，不写入实际的开机启动项。请在普通 Windows 用户环境运行。
 

@@ -1,0 +1,26 @@
+# Puff Windows 原生客户端迭代记录
+
+原始快照来自 Dandelion24455/code 的 `f307e6c`，目录为 `client-native/`。后续桌面开发在同一工作区完成，以下按开发阶段整理，中间界面方案没有独立的 Git 提交。
+
+## Windows x64 原生桌面版
+
+- 使用 Rust、Win32、Direct2D 和 DirectWrite 实现登录、注册、房间列表、创建房间、邀请码加入、成员状态、音量、静音和设备设置。保留 `--cli` 与 `--tray`。
+- 默认勾选自动登录，使用 Windows 凭据管理器。开机启动和自动加入上次房间分别设置，初始均关闭。自动入房始终静音。暂未实现临时游客。
+- 界面从多主题试验收敛到网页端橙黑配色（#FF7910、#1A1A1A），保留系统字体、斜体 Puff、加粗标题和房间名。预览 HTML 仅用于设计对照。
+- MSVC 发布构建、Clippy、14 项单测和 2 项隔离集成测试通过。模拟账号和房间，覆盖 96、120、144、192 DPI 离屏绘制。新版 GUI 尚未重做真人双向通话、真实开机自启和多系统验证。
+
+## Windows 控制台验证
+
+- 验证了原 GNU 快照和本机 MSVC 构建的耳麦提示音与采集。实测入房静音时可听，解除静音后对方能听见。性能采样条件见 [BENCHMARK.md](BENCHMARK.md)。
+
+## 最初版本
+
+- 使用 CPAL、Opus 和 str0m 对接现有 mediasoup 服务。保留原 GNU 控制台快照和测试程序于 `prebuilt/`，它们不含桌面界面。
+
+## 实现入口
+
+- `src/desktop/mod.rs` 管理页面与交互，`shell.rs` 处理窗口、托盘和输入，`view.rs`、`paint.rs`、`theme.rs` 负责布局、绘制和颜色。
+- `src/desktop/store.rs` 保存偏好和凭据，`worker.rs` 通过 Request 和 Event 在 UI 线程与 Tokio 工作线程间传递请求和结果。
+- `src/api.rs` 负责 HTTPS 与双 WebSocket，`src/main.rs` 管理通话、重连和 Opus 发送，`src/rtc.rs` 处理 WebRTC 传输和解码，`src/audio.rs` 处理采集、重采样、混音和播放。
+
+构建和使用见 [WINDOWS.md](WINDOWS.md)。下一阶段见 [Windows 兼容性计划](COMPATIBILITY.md)。

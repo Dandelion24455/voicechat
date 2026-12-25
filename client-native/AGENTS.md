@@ -1,6 +1,8 @@
-# Puff Windows 原生语音客户端交接
+# Puff Windows 原生客户端交接
 
-用户的主平台是 Windows x64 游戏电脑。中文交流，直接报告测试结果和遇到的问题。目标是低延迟、低占用、通话稳定。继续使用独立 Rust 控制台客户端，无 GUI，无 WebView。用户明确要求服务端、部署、网页和原桌面客户端均保持不动。本目录是原生客户端，以下命令在 client-native 目录执行。
+当前维护 Windows x64 原生 GUI 和共用语音核心，保留 --cli。请使用中文，保持服务端、部署、网页和原桌面客户端不变。先读 CHANGELOG.md、WINDOWS.md、COMPATIBILITY.md。使用 build-windows.ps1 验证源码，prebuilt/windows-x64/puff.exe 为当前桌面快照。不要提交本机账号、密码、录音或 target 构建目录。
+
+## 历史交接记录（仅供原 GNU 控制台快照参考）
 
 ## 首次在 Windows 验证
 
