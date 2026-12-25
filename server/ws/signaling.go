@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log"
 	"sync"
+	"sync/atomic"
 	"time"
 	"voicechat-server/middleware"
 
@@ -22,7 +23,9 @@ type Client struct {
 	PlayerID string
 	Username string
 	RoomID   string
-	mu       sync.Mutex
+	out      chan []byte
+	done     chan struct{}
+	stopOnce sync.Once
 }
 
 type Message struct {
@@ -42,15 +45,18 @@ type Member struct {
 }
 
 type Hub struct {
-	mu       sync.RWMutex
-	clients  map[*Client]bool
-	rdb      *redis.Client
-	upgrader websocket.Upgrader
+	mu              sync.RWMutex
+	rooms           map[string]map[*Client]struct{}
+	slowDisconnects atomic.Uint64
+	writeErrors     atomic.Uint64
+	broadcasts      atomic.Uint64
+	rdb             *redis.Client
+	upgrader        websocket.Upgrader
 }
 
 func NewHub(rdb *redis.Client, allowedOrigins []string) *Hub {
 	return &Hub{
-		clients:  make(map[*Client]bool),
+		rooms:    make(map[string]map[*Client]struct{}),
 		rdb:      rdb,
 		upgrader: websocket.Upgrader{CheckOrigin: middleware.OriginChecker(allowedOrigins)},
 	}
@@ -73,18 +79,22 @@ func (hub *Hub) Handle(c *gin.Context) {
 		PlayerID: playerID,
 		Username: username,
 		RoomID:   roomID,
+		out:      make(chan []byte, 64),
+		done:     make(chan struct{}),
 	}
 
 	hub.mu.Lock()
-	hub.clients[client] = true
+	if hub.rooms[roomID] == nil {
+		hub.rooms[roomID] = make(map[*Client]struct{})
+	}
+	hub.rooms[roomID][client] = struct{}{}
 	hub.mu.Unlock()
 
+	go hub.writeLoop(client)
 	hub.addMember(roomID, userID, playerID, username)
 	hub.broadcastMembers(roomID)
 
 	// Periodic TTL refresh — keeps Redis keys alive while connected
-	done := make(chan struct{})
-	defer close(done)
 	go func() {
 		ticker := time.NewTicker(refreshInterval)
 		defer ticker.Stop()
@@ -92,21 +102,34 @@ func (hub *Hub) Handle(c *gin.Context) {
 			select {
 			case <-ticker.C:
 				hub.refreshMember(roomID, userID)
-			case <-done:
+			case <-client.done:
 				return
 			}
 		}
 	}()
 
 	defer func() {
-		hub.removeMember(roomID, userID)
-		hub.broadcastMembers(roomID)
+		client.stop()
 		hub.mu.Lock()
-		delete(hub.clients, client)
+		delete(hub.rooms[roomID], client)
+		sameUser := false
+		for other := range hub.rooms[roomID] {
+			if other.UserID == userID {
+				sameUser = true
+				break
+			}
+		}
+		if len(hub.rooms[roomID]) == 0 {
+			delete(hub.rooms, roomID)
+		}
 		hub.mu.Unlock()
-		conn.Close()
+		if !sameUser {
+			hub.removeMember(roomID, userID)
+		}
+		hub.broadcastMembers(roomID)
 	}()
 
+	conn.SetReadLimit(4096)
 	// Read deadline ensures ReadJSON won't block forever on a dead connection
 	conn.SetReadDeadline(time.Now().Add(2 * time.Minute))
 	conn.SetPongHandler(func(string) error {
@@ -114,28 +137,17 @@ func (hub *Hub) Handle(c *gin.Context) {
 		return nil
 	})
 
-	// Ping every 30s to keep the connection alive and detect dead peers
-	go func() {
-		ticker := time.NewTicker(30 * time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ticker.C:
-				client.mu.Lock()
-				conn.WriteMessage(websocket.PingMessage, nil)
-				client.mu.Unlock()
-			case <-done:
-				return
-			}
-		}
-	}()
-
 	for {
 		var msg Message
 		if err := conn.ReadJSON(&msg); err != nil {
 			break
 		}
+		if msg.Type == "members" {
+			continue
+		}
 		msg.UserID = userID
+		msg.PlayerID = playerID
+		msg.Members = nil
 		msg.Username = username
 		msg.RoomID = roomID
 		hub.broadcast(roomID, msg)
@@ -171,7 +183,7 @@ func (hub *Hub) removeMember(roomID, userID string) {
 func (hub *Hub) broadcastMembers(roomID string) {
 	members := hub.getMembers(roomID)
 	msg := Message{Type: "members", Members: members}
-	hub.broadcastRaw(roomID, msg)
+	hub.broadcast(roomID, msg)
 }
 
 func (hub *Hub) getMembers(roomID string) []Member {
@@ -192,26 +204,57 @@ func (hub *Hub) broadcast(roomID string, msg Message) {
 		log.Printf("ws marshal: %v", err)
 		return
 	}
+	hub.broadcasts.Add(1)
 	hub.mu.RLock()
 	defer hub.mu.RUnlock()
-	for c := range hub.clients {
-		if c.RoomID == roomID {
-			c.mu.Lock()
-			c.Conn.WriteMessage(websocket.TextMessage, data)
-			c.mu.Unlock()
+	for client := range hub.rooms[roomID] {
+		select {
+		case <-client.done:
+		case client.out <- data:
+		default:
+			// A stalled peer must never delay other members. Its writer closes
+			// the socket, waking the read loop and triggering normal cleanup.
+			if client.stop() {
+				hub.slowDisconnects.Add(1)
+			}
 		}
 	}
 }
 
-func (hub *Hub) broadcastRaw(roomID string, msg Message) {
-	data, _ := json.Marshal(msg)
-	hub.mu.RLock()
-	defer hub.mu.RUnlock()
-	for c := range hub.clients {
-		if c.RoomID == roomID {
-			c.mu.Lock()
-			c.Conn.WriteMessage(websocket.TextMessage, data)
-			c.mu.Unlock()
+func (client *Client) stop() bool {
+	stopped := false
+	client.stopOnce.Do(func() { close(client.done); stopped = true })
+	return stopped
+}
+
+func (hub *Hub) writeLoop(client *Client) {
+	defer client.Conn.Close()
+	defer client.stop()
+	ping := time.NewTicker(30 * time.Second)
+	defer ping.Stop()
+	for {
+		kind := websocket.TextMessage
+		var data []byte
+		select {
+		case <-client.done:
+			return
+		case <-ping.C:
+			kind = websocket.PingMessage
+		case data = <-client.out:
+		}
+		select {
+		case <-client.done:
+			return
+		default:
+		}
+		err := client.Conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+		if err == nil {
+			err = client.Conn.WriteMessage(kind, data)
+		}
+		if err != nil {
+			hub.writeErrors.Add(1)
+			log.Printf("room websocket write: %v", err)
+			return
 		}
 	}
 }

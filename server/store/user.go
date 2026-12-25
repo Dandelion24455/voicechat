@@ -39,18 +39,11 @@ func (db *DB) GetUserByID(ctx context.Context, id string) (*model.User, error) {
 	return u, err
 }
 
-func (db *DB) UpdatePlayerID(ctx context.Context, userID, playerID string) error {
-	_, err := db.Pool.Exec(ctx,
-		"UPDATE users SET player_id=$1 WHERE id=$2 AND player_id IS NULL",
-		playerID, userID,
-	)
-	return err
-}
-
-func (db *DB) IsPlayerIDTaken(ctx context.Context, playerID string) (bool, error) {
-	var exists bool
+func (db *DB) UpdatePlayerID(ctx context.Context, userID, playerID string) (string, error) {
+	var stored string
 	err := db.Pool.QueryRow(ctx,
-		"SELECT EXISTS(SELECT 1 FROM users WHERE UPPER(player_id)=$1)", playerID,
-	).Scan(&exists)
-	return exists, err
+		"UPDATE users SET player_id=COALESCE(NULLIF(player_id,''),$1) WHERE id=$2 RETURNING player_id",
+		playerID, userID,
+	).Scan(&stored)
+	return stored, err
 }

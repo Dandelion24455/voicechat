@@ -5,6 +5,8 @@ import (
 	"crypto/tls"
 	"log"
 	"net/http"
+	"os"
+	"time"
 	"voicechat-server/config"
 	"voicechat-server/handler"
 	"voicechat-server/middleware"
@@ -37,6 +39,17 @@ func main() {
 	healthH := &handler.HealthHandler{DB: db, Rdb: rdb}
 
 	hub := ws.NewHub(rdb, cfg.AllowedOrigins)
+
+	if port := os.Getenv("METRICS_PORT"); port != "" {
+		mux := http.NewServeMux()
+		mux.HandleFunc("GET /metrics", hub.Metrics)
+		metrics := &http.Server{Addr: "127.0.0.1:" + port, Handler: mux, ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second}
+		go func() {
+			if err := metrics.ListenAndServe(); err != nil {
+				log.Printf("metrics: %v", err)
+			}
+		}()
+	}
 
 	r := gin.Default()
 	r.Use(middleware.CORS(cfg.AllowedOrigins))
