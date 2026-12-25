@@ -2,6 +2,11 @@
 
 当前维护 Windows x64 原生 GUI 和共用语音核心，保留 --cli。请使用中文，保持服务端、部署、网页和原桌面客户端不变。先读 CHANGELOG.md、WINDOWS.md、COMPATIBILITY.md。使用 build-windows.ps1 验证源码，prebuilt/windows-x64/puff.exe 为当前桌面快照。不要提交本机账号、密码、录音或 target 构建目录。
 
+## 版本与提交
+
+用户已要求每次客户端重大修改完成并验证后直接推送到 Dandelion24455/voicechat 的 main 分支。只提交本次客户端相关变更，保留其他工作，禁止强推。若远端有新提交，先核对并整合。客户端专用提交使用 [skip ci] 避免触发旧桌面端构建。推送后核对远端提交。
+重大迭代递增次版本号，修复递增补丁号。以 Cargo.toml 为准，同步 Cargo.lock、CHANGELOG.md、Windows 便携版和 SHA256SUMS.txt。运行构建脚本和隔离集成测试，说明未覆盖的实测范围。
+
 ## 历史交接记录（仅供原 GNU 控制台快照参考）
 
 ## 首次在 Windows 验证

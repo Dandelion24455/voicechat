@@ -79,6 +79,12 @@ fn desktop_lifecycle() -> Result<()> {
     assert!(!app.worker.visible.load(Ordering::Relaxed));
     app.action(MUTE);
     assert!(ctrl.muted());
+    app.event(Event::DeviceState(true));
+    assert!(app.ready && app.notice.contains("重连设备"));
+    app.event(Event::DeviceState(false));
+    assert!(app.notice.contains("已恢复") && ctrl.muted());
+    app.action(MUTE);
+    assert!(app.notice.is_empty() && !ctrl.muted());
     app.action(LEAVE);
     assert!(stop.try_recv().is_ok());
     assert!(matches!(tasks.try_recv(), Ok(Request::List)));

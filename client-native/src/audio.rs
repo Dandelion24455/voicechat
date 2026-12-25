@@ -35,6 +35,7 @@ struct Converter {
     to: u32,
     phase: u32,
     pair: [f32; 2],
+    primed: bool,
 }
 
 impl Converter {
@@ -44,6 +45,7 @@ impl Converter {
             to,
             phase: to,
             pair: [0.; 2],
+            primed: false,
         }
     }
 
@@ -53,7 +55,9 @@ impl Converter {
         }
         while self.phase >= self.to {
             let x = read()?;
-            self.pair = [self.pair[1], x];
+            // Seed both taps with the first sample, including after a mute/reset.
+            self.pair = [if self.primed { self.pair[1] } else { x }, x];
+            self.primed = true;
             self.phase -= self.to;
         }
         let [a, b] = self.pair;
@@ -127,9 +131,17 @@ fn select_device(host: &cpal::Host, input: bool, number: Option<NonZeroUsize>) -
 
 fn config(device: &Device, input: bool) -> Result<SupportedStreamConfig> {
     let configs: Vec<_> = if input {
-        device.supported_input_configs()?.collect()
+        device
+            .supported_input_configs()
+            .into_iter()
+            .flatten()
+            .collect()
     } else {
-        device.supported_output_configs()?.collect()
+        device
+            .supported_output_configs()
+            .into_iter()
+            .flatten()
+            .collect()
     };
     for hz in [48000, 44100] {
         if let Some(range) = configs
@@ -137,8 +149,14 @@ fn config(device: &Device, input: bool) -> Result<SupportedStreamConfig> {
             .filter(|c| {
                 matches!(
                     c.sample_format(),
-                    SampleFormat::F32 | SampleFormat::I16 | SampleFormat::U16
-                ) && c.min_sample_rate().0 <= hz
+                    SampleFormat::F32
+                        | SampleFormat::I16
+                        | SampleFormat::U16
+                        | SampleFormat::U8
+                        | SampleFormat::I32
+                        | SampleFormat::I64
+                ) && c.channels() > 0
+                    && c.min_sample_rate().0 <= hz
                     && c.max_sample_rate().0 >= hz
             })
             .min_by_key(|c| (c.channels(), c.sample_format() != SampleFormat::F32))
@@ -153,10 +171,16 @@ fn config(device: &Device, input: bool) -> Result<SupportedStreamConfig> {
         device.default_output_config()
     }?;
     ensure!(
-        (8000..=96000).contains(&fallback.sample_rate().0)
+        (8000..=192000).contains(&fallback.sample_rate().0)
+            && fallback.channels() > 0
             && matches!(
                 fallback.sample_format(),
-                SampleFormat::F32 | SampleFormat::I16 | SampleFormat::U16
+                SampleFormat::F32
+                    | SampleFormat::I16
+                    | SampleFormat::U16
+                    | SampleFormat::U8
+                    | SampleFormat::I32
+                    | SampleFormat::I64
             ),
         "unsupported device format: {fallback:?}"
     );
@@ -172,6 +196,7 @@ struct Capture {
 #[derive(Clone)]
 pub struct Controls {
     capture: Arc<Mutex<Capture>>,
+    recovering: Arc<std::sync::atomic::AtomicBool>,
     volume: Arc<AtomicU8>,
     mixer: Arc<Mutex<Mixer>>,
 }
@@ -179,6 +204,7 @@ pub struct Controls {
 impl Controls {
     pub(crate) fn new(muted: bool) -> Self {
         Self {
+            recovering: Default::default(),
             capture: Arc::new(Mutex::new(Capture {
                 queue: Samples::with_capacity(LIMIT),
                 muted,
@@ -189,6 +215,13 @@ impl Controls {
         }
     }
 
+    fn disconnect(&self) {
+        let mut c = self.capture.lock().unwrap();
+        c.muted = true;
+        c.queue.clear();
+        c.epoch += 1;
+        self.mixer.lock().unwrap().clear();
+    }
     pub fn muted(&self) -> bool {
         self.capture.lock().unwrap().muted
     }
@@ -197,7 +230,7 @@ impl Controls {
         let mut c = self.capture.lock().unwrap();
         c.queue.clear();
         c.epoch += 1;
-        c.muted = !c.muted;
+        c.muted = self.recovering.load(Ordering::Acquire) || !c.muted;
         c.muted
     }
 
@@ -229,10 +262,12 @@ fn input_stream<T: SizedSample>(
     mic: &Device,
     config: &StreamConfig,
     controls: Controls,
+    pulse: Arc<Pulse>,
 ) -> Result<Stream>
 where
     f32: FromSample<T>,
 {
+    let error = pulse.clone();
     let channels = config.channels as usize;
     let hz = config.sample_rate.0;
     let mut rate = Converter::new(hz, 48000);
@@ -240,10 +275,11 @@ where
     Ok(mic.build_input_stream(
         config,
         move |data: &[T], _| {
+            pulse.mark(Pulse::INPUT);
             let Ok(mut c) = controls.capture.try_lock() else {
                 return;
             };
-            if c.muted {
+            if c.muted || controls.recovering.load(Ordering::Acquire) {
                 return;
             }
             if epoch != c.epoch {
@@ -258,7 +294,7 @@ where
                 std::iter::from_fn(|| rate.next(|| mono.next())),
             );
         },
-        |e| eprintln!("input error: {e}"),
+        move |_| error.mark(Pulse::ERROR),
         None,
     )?)
 }
@@ -268,12 +304,15 @@ fn output_stream<T: SizedSample + FromSample<f32>>(
     config: &StreamConfig,
     mixer: Arc<Mutex<Mixer>>,
     volume: Arc<AtomicU8>,
+    pulse: Arc<Pulse>,
 ) -> Result<Stream> {
+    let error = pulse.clone();
     let channels = config.channels as usize;
     let mut rate = Converter::new(48000, config.sample_rate.0);
     Ok(speaker.build_output_stream(
         config,
         move |data: &mut [T], _| {
+            pulse.mark(Pulse::OUTPUT);
             if let Ok(mut peers) = mixer.try_lock() {
                 render(
                     &mut peers,
@@ -286,11 +325,242 @@ fn output_stream<T: SizedSample + FromSample<f32>>(
                 data.fill(T::EQUILIBRIUM);
             }
         },
-        |e| eprintln!("output error: {e}"),
+        move |_| error.mark(Pulse::ERROR),
         None,
     )?)
 }
 
+// Each stream pair owns its flags. Delayed callbacks cannot affect a replacement.
+#[derive(Default)]
+struct Pulse(AtomicU8);
+impl Pulse {
+    const INPUT: u8 = 1;
+    const OUTPUT: u8 = 2;
+    const ERROR: u8 = 4;
+    fn mark(&self, bit: u8) {
+        self.0.fetch_or(bit, Ordering::Relaxed);
+    }
+}
+
+#[derive(Default)]
+struct Watch {
+    seen: u8,
+    ticks: u8,
+}
+impl Watch {
+    fn failed(&mut self, pulse: &Pulse) -> bool {
+        self.seen |= pulse.0.swap(0, Ordering::Relaxed);
+        if self.seen & Pulse::ERROR != 0 {
+            return true;
+        }
+        self.ticks += 1;
+        if self.ticks < 6 {
+            return false;
+        }
+        let stalled = self.seen != (Pulse::INPUT | Pulse::OUTPUT);
+        *self = Self::default();
+        stalled
+    }
+}
+
+struct DeviceThread {
+    stop: std::sync::mpsc::Sender<()>,
+    task: Option<std::thread::JoinHandle<()>>,
+}
+impl Drop for DeviceThread {
+    fn drop(&mut self) {
+        let _ = self.stop.send(());
+        if let Some(t) = self.task.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+type Names = [Option<String>; 2];
+fn reopen(input: bool, name: &Option<String>) -> Result<Device> {
+    let host = cpal::default_host();
+    let Some(name) = name else {
+        return select_device(&host, input, None);
+    };
+    let list = if input {
+        host.input_devices()?
+    } else {
+        host.output_devices()?
+    };
+    let mut matches = list.filter(|d| d.name().as_ref().ok() == Some(name));
+    let device = matches.next().context("selected device disconnected")?;
+    ensure!(matches.next().is_none(), "ambiguous audio device");
+    Ok(device)
+}
+
+fn maintain_streams<T>(
+    mut streams: T,
+    mut pulse: Arc<Pulse>,
+    controls: &Controls,
+    mut wait: impl FnMut(std::time::Duration) -> bool,
+    mut open: impl FnMut(Arc<Pulse>) -> Result<T>,
+) {
+    use std::time::Duration;
+    let state = &controls.recovering;
+    let mut watch = Watch::default();
+    while wait(Duration::from_millis(500)) {
+        if !watch.failed(&pulse) {
+            if state.load(Ordering::Acquire)
+                && (watch.ticks == 0 || watch.seen == (Pulse::INPUT | Pulse::OUTPUT))
+            {
+                controls.disconnect();
+                state.store(false, Ordering::Release);
+                eprintln!("audio restored; microphone muted");
+            }
+            continue;
+        }
+        state.store(true, Ordering::Release);
+        controls.disconnect();
+        drop(streams);
+        eprintln!("audio interrupted; reopening muted");
+        let mut delay = 1;
+        loop {
+            if !wait(Duration::from_secs(delay)) {
+                return;
+            }
+            pulse = Arc::new(Pulse::default());
+            let attempt = open(pulse.clone());
+            if let Ok(pair) = attempt {
+                streams = pair;
+                watch = Watch::default();
+                break;
+            }
+            delay = (delay * 2).min(5);
+        }
+    }
+}
+impl DeviceThread {
+    fn start(devices: Devices, controls: Controls) -> Result<Self> {
+        use std::sync::mpsc;
+
+        let (stop, rx) = mpsc::channel();
+        let (init, ready) = mpsc::sync_channel(1);
+
+        let task = std::thread::Builder::new()
+            .name("puff-devices".into())
+            .spawn(move || {
+                let pulse = Arc::new(Pulse::default());
+                let first = (|| -> Result<((Stream, Stream), Names)> {
+                    let host = cpal::default_host();
+                    let mic = select_device(&host, true, devices.input)?;
+                    let speaker = select_device(&host, false, devices.output)?;
+                    let names = [
+                        devices.input.map(|_| mic.name()).transpose()?,
+                        devices.output.map(|_| speaker.name()).transpose()?,
+                    ];
+                    Ok((
+                        open_streams(mic, speaker, controls.clone(), pulse.clone())?,
+                        names,
+                    ))
+                })();
+                let (streams, names) = match first {
+                    Ok(pair) => pair,
+                    Err(e) => {
+                        let _ = init.send(Err(e));
+                        return;
+                    }
+                };
+                if init.send(Ok(())).is_err() {
+                    return;
+                }
+                maintain_streams(
+                    streams,
+                    pulse,
+                    &controls,
+                    |duration| {
+                        matches!(
+                            rx.recv_timeout(duration),
+                            Err(mpsc::RecvTimeoutError::Timeout)
+                        )
+                    },
+                    |pulse| {
+                        open_streams(
+                            reopen(true, &names[0])?,
+                            reopen(false, &names[1])?,
+                            controls.clone(),
+                            pulse,
+                        )
+                    },
+                );
+            })?;
+        let owner = Self {
+            stop,
+            task: Some(task),
+        };
+        ready.recv()??;
+        Ok(owner)
+    }
+}
+fn open_streams(
+    mic: Device,
+    speaker: Device,
+    controls: Controls,
+    pulse: Arc<Pulse>,
+) -> Result<(Stream, Stream)> {
+    eprintln!(
+        "microphone: {} | playback: {}",
+        mic.name().unwrap_or_default(),
+        speaker.name().unwrap_or_default()
+    );
+    let ic = config(&mic, true)?;
+    let oc = config(&speaker, false)?;
+    eprintln!(
+        "input: {} Hz {:?} | output: {} Hz {:?}",
+        ic.sample_rate().0,
+        ic.sample_format(),
+        oc.sample_rate().0,
+        oc.sample_format()
+    );
+    let mixer = controls.mixer.clone();
+    let input = match ic.sample_format() {
+        SampleFormat::F32 => {
+            input_stream::<f32>(&mic, &ic.config(), controls.clone(), pulse.clone())
+        }
+        SampleFormat::I16 => {
+            input_stream::<i16>(&mic, &ic.config(), controls.clone(), pulse.clone())
+        }
+        SampleFormat::U16 => {
+            input_stream::<u16>(&mic, &ic.config(), controls.clone(), pulse.clone())
+        }
+        SampleFormat::U8 => input_stream::<u8>(&mic, &ic.config(), controls.clone(), pulse.clone()),
+        SampleFormat::I32 => {
+            input_stream::<i32>(&mic, &ic.config(), controls.clone(), pulse.clone())
+        }
+        SampleFormat::I64 => {
+            input_stream::<i64>(&mic, &ic.config(), controls.clone(), pulse.clone())
+        }
+        _ => anyhow::bail!("unsupported input format"),
+    }?;
+    let output = match oc.sample_format() {
+        SampleFormat::F32 => {
+            output_stream::<f32>(&speaker, &oc.config(), mixer, controls.volume, pulse)
+        }
+        SampleFormat::I16 => {
+            output_stream::<i16>(&speaker, &oc.config(), mixer, controls.volume, pulse)
+        }
+        SampleFormat::U16 => {
+            output_stream::<u16>(&speaker, &oc.config(), mixer, controls.volume, pulse)
+        }
+        SampleFormat::U8 => {
+            output_stream::<u8>(&speaker, &oc.config(), mixer, controls.volume, pulse)
+        }
+        SampleFormat::I32 => {
+            output_stream::<i32>(&speaker, &oc.config(), mixer, controls.volume, pulse)
+        }
+        SampleFormat::I64 => {
+            output_stream::<i64>(&speaker, &oc.config(), mixer, controls.volume, pulse)
+        }
+        _ => anyhow::bail!("unsupported output format"),
+    }?;
+    output.play()?;
+    input.play()?;
+    Ok((input, output))
+}
 struct Probe {
     input: Vec<f32>,
     cursor: usize,
@@ -300,7 +570,7 @@ struct Probe {
 pub struct Audio {
     controls: Controls,
     mixer: Arc<Mutex<Mixer>>,
-    _streams: Option<(Stream, Stream)>,
+    devices: Option<DeviceThread>,
     probe: Option<Probe>,
 }
 
@@ -311,7 +581,7 @@ impl Audio {
         let mut result = Self {
             controls: controls.clone(),
             mixer: mixer.clone(),
-            _streams: None,
+            devices: None,
             probe: None,
         };
         if let Some((input, output)) = files {
@@ -331,44 +601,7 @@ impl Audio {
             });
             return Ok(result);
         }
-        let host = cpal::default_host();
-        let mic = select_device(&host, true, devices.input)?;
-        let speaker = select_device(&host, false, devices.output)?;
-        eprintln!(
-            "microphone: {} | playback: {}",
-            mic.name().unwrap_or_default(),
-            speaker.name().unwrap_or_default()
-        );
-        let ic = config(&mic, true)?;
-        let oc = config(&speaker, false)?;
-        eprintln!(
-            "input: {} Hz {:?} | output: {} Hz {:?}",
-            ic.sample_rate().0,
-            ic.sample_format(),
-            oc.sample_rate().0,
-            oc.sample_format()
-        );
-        let input = match ic.sample_format() {
-            SampleFormat::F32 => input_stream::<f32>(&mic, &ic.config(), controls.clone()),
-            SampleFormat::I16 => input_stream::<i16>(&mic, &ic.config(), controls.clone()),
-            SampleFormat::U16 => input_stream::<u16>(&mic, &ic.config(), controls.clone()),
-            _ => unreachable!(),
-        }?;
-        let output = match oc.sample_format() {
-            SampleFormat::F32 => {
-                output_stream::<f32>(&speaker, &oc.config(), mixer, controls.volume)
-            }
-            SampleFormat::I16 => {
-                output_stream::<i16>(&speaker, &oc.config(), mixer, controls.volume)
-            }
-            SampleFormat::U16 => {
-                output_stream::<u16>(&speaker, &oc.config(), mixer, controls.volume)
-            }
-            _ => unreachable!(),
-        }?;
-        output.play()?;
-        input.play()?;
-        result._streams = Some((input, output));
+        result.devices = Some(DeviceThread::start(devices, controls)?);
         Ok(result)
     }
 
@@ -384,6 +617,7 @@ impl Audio {
         let started = std::time::Instant::now();
         for frame in 0..250 {
             timer.tick().await;
+            ensure!(!audio.recovering(), "audio device disconnected");
             if matches!(frame, 10..=19 | 30..=39) {
                 let hz = if frame < 20 { 500.0 } else { 700.0 };
                 for (i, sample) in tone.iter_mut().enumerate() {
@@ -427,6 +661,9 @@ impl Audio {
         Ok(())
     }
 
+    pub fn recovering(&self) -> bool {
+        self.controls.recovering.load(Ordering::Acquire)
+    }
     pub fn controls(&self) -> Controls {
         self.controls.clone()
     }
@@ -439,6 +676,13 @@ impl Audio {
     }
 
     pub fn frame(&mut self) -> Result<[f32; FRAME]> {
+        ensure!(
+            !self
+                .devices
+                .as_ref()
+                .is_some_and(|d| d.task.as_ref().is_some_and(|t| t.is_finished())),
+            "audio worker stopped"
+        );
         let mut buf = [0.; FRAME];
         if let Some(p) = self.probe.as_mut() {
             render(
@@ -484,6 +728,83 @@ impl Audio {
 mod tests {
     use super::*;
     #[test]
+    fn device_recovery_retries_and_requires_both_callbacks() {
+        let old = Arc::new(Pulse::default());
+        old.mark(Pulse::ERROR);
+        let c = Controls::new(false);
+        let mut delays = Vec::new();
+        let mut attempts = 0;
+        maintain_streams(
+            (),
+            old.clone(),
+            &c,
+            |dur| {
+                delays.push(dur.as_millis());
+                assert!(delays.len() <= 6);
+                delays.len() < 6
+            },
+            |new| {
+                attempts += 1;
+                assert!(c.muted() && c.recovering.load(Ordering::Acquire));
+                if attempts < 3 {
+                    anyhow::bail!("unplugged");
+                }
+                old.mark(Pulse::ERROR);
+                new.mark(Pulse::INPUT | Pulse::OUTPUT);
+                Ok(())
+            },
+        );
+        assert_eq!(delays, [500, 1000, 2000, 4000, 500, 500]);
+        assert_eq!(attempts, 3);
+        assert!(c.muted() && !c.recovering.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn stop_cancels_device_backoff() {
+        let p = Arc::new(Pulse::default());
+        p.mark(Pulse::ERROR);
+        let c = Controls::new(false);
+        maintain_streams(
+            (),
+            p,
+            &c,
+            |delay| delay.as_millis() == 500,
+            |_| panic!("reopened after stop"),
+        );
+        assert!(c.muted());
+    }
+
+    #[test]
+    fn watch_detects_errors_and_stalled_callbacks() {
+        let mut w = Watch::default();
+        let p = Pulse::default();
+        for _ in 0..12 {
+            p.mark(Pulse::INPUT);
+            p.mark(Pulse::OUTPUT);
+            assert!(!w.failed(&p));
+        }
+        for i in 0..6 {
+            p.mark(Pulse::OUTPUT);
+            assert_eq!(w.failed(&p), i == 5);
+        }
+        p.mark(Pulse::ERROR);
+        assert!(w.failed(&p));
+    }
+    #[test]
+    fn recovery_blocks_capture_until_explicit_unmute() {
+        let c = Controls::new(false);
+        c.set_volume(65);
+        c.capture.lock().unwrap().queue.push_back(1.);
+        c.recovering.store(true, Ordering::Release);
+        c.disconnect();
+        assert!(c.toggle());
+        assert!(c.capture.lock().unwrap().queue.is_empty());
+        c.recovering.store(false, Ordering::Release);
+        assert!(c.muted());
+        assert_eq!(c.volume.load(Ordering::Relaxed), 65);
+        assert!(!c.toggle());
+    }
+    #[test]
     fn bound_latency_and_mix() {
         let mut peers = Mixer::new();
         let q = peers.entry("a".into()).or_default();
@@ -513,6 +834,9 @@ mod tests {
             (16000, 48000),
             (48000, 16000),
             (96000, 48000),
+            (192000, 48000),
+            (48000, 192000),
+            (8000, 48000),
         ] {
             let input = vec![0.25; from as usize];
             let mut rate = Converter::new(from, to);
@@ -522,7 +846,7 @@ mod tests {
                 out.extend(std::iter::from_fn(|| rate.next(|| samples.next())));
             }
             assert_eq!(out.len(), to as usize);
-            assert!(out[4..].iter().all(|x| *x == 0.25));
+            assert!(out.iter().all(|x| *x == 0.25));
         }
     }
 

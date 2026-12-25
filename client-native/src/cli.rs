@@ -6,6 +6,7 @@ Puff native voice
   puff                       Windows desktop
   puff --tray                Windows notification area
   puff --cli                 Interactive console
+  puff --version             Show client version
   puff --devices
   puff --check-audio [--input N] [--output N]
   puff USER CODE [--muted] [--input N] [--output N] [--hotkey]
@@ -25,6 +26,7 @@ pub struct Devices {
 #[derive(Debug)]
 pub enum Command {
     Help,
+    Version,
     List,
     Check(Devices),
     Join {
@@ -46,6 +48,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "-h" | "--help" => return Ok(Command::Help),
+            "-V" | "--version" => return Ok(Command::Version),
             "--muted" => muted = true,
             "--hotkey" => hotkey = true,
             "--devices" => list = true,

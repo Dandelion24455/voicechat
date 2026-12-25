@@ -62,6 +62,7 @@ pub enum Event {
     Rooms(Vec<Room>),
     Progress(Room, Controls),
     Ready,
+    DeviceState(bool),
     Retry,
     Members(Vec<String>),
     Talking(String),
@@ -86,6 +87,9 @@ impl Sink {
     }
 }
 impl Monitor for Sink {
+    fn device_state(&self, recovering: bool) {
+        self.emit(Event::DeviceState(recovering))
+    }
     fn ready(&self) {
         self.emit(Event::Ready)
     }

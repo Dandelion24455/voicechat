@@ -43,6 +43,7 @@ async fn advance(link: &mut Option<Link>) -> Result<()> {
 // Optional UI notifications run on the audio runtime. Never perform I/O here.
 trait Monitor {
     fn ready(&self) {}
+    fn device_state(&self, _recovering: bool) {}
     fn reconnecting(&self) {}
     fn members(&self, _members: &[Value]) {}
     fn speaker(&self, _name: &str) {}
@@ -154,6 +155,7 @@ impl Call {
         ui: &dyn Monitor,
     ) -> Result<()> {
         let mut peak = -127;
+        let mut recovering = false;
         let mut encoder = Encoder::new(48000, Channels::Mono, Application::Voip)?;
         encoder.set_complexity(5)?;
         encoder.set_bitrate(Bitrate::Bits(32000))?;
@@ -229,6 +231,11 @@ impl Call {
                 res = advance(&mut self.tx) => res?,
                 res = advance(&mut self.rx) => res?,
                 _ = tick.tick(), if self.ready_at.is_some() => {
+                    let current = audio.recovering();
+                    if current != recovering {
+                        recovering = current;
+                        ui.device_state(recovering);
+                    }
                     let pcm = audio.frame().context(AudioFailure)?;
                     let power = pcm.iter().map(|s| s * s).sum::<f32>() / pcm.len() as f32;
                     let level = (10. * power.log10()).clamp(-127., 0.) as i8;
@@ -384,6 +391,10 @@ static CONSOLE_READER: std::sync::atomic::AtomicBool = std::sync::atomic::Atomic
 
 async fn execute(command: cli::Command) -> Result<()> {
     let (user, code, devices, muted, hotkey, files) = match command {
+        cli::Command::Version => {
+            println!("Puff v{}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
         cli::Command::Help => {
             println!("{}", cli::HELP);
             return Ok(());

@@ -231,7 +231,13 @@ impl App {
         s.button([227, 436, 147, 44], LEAVE, "离开房间", FIELD);
     }
     fn settings_view(&self, s: &mut Scene) {
-        s.heading([30, 62, 220, 37], "设置", 20);
+        s.heading([30, 62, 52, 37], "设置", 20);
+        s.label(
+            [86, 65, 200, 35],
+            concat!("v", env!("CARGO_PKG_VERSION")),
+            13,
+            SECONDARY,
+        );
         s.link([324, 63, 56, 35], BACK, "完成", ACCENT);
         s.label([30, 109, 310, 23], "麦克风", 13, INK);
         s.label([30, 178, 310, 23], "耳机与扬声器", 13, INK);

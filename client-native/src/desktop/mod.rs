@@ -417,6 +417,9 @@ impl App {
                 MUTE => {
                     if let Some(c) = &self.controls {
                         c.toggle_with_cue();
+                        if self.notice == "音频已恢复，麦克风已静音" {
+                            self.notice = ""
+                        }
                         self.level = -127;
                         self.update_tip()
                     }
@@ -559,6 +562,15 @@ impl App {
                     self.prefs.visit(&r.id);
                     self.save()
                 }
+                self.update_tip()
+            }
+            Event::DeviceState(recovering) => {
+                self.level = -127;
+                self.notice = if recovering {
+                    "音频中断，正在重连设备…"
+                } else {
+                    "音频已恢复，麦克风已静音"
+                };
                 self.update_tip()
             }
             Event::Retry => {
