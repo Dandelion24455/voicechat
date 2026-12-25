@@ -124,11 +124,14 @@ impl Usage {
     }
 }
 
-// Double-clicking the EXE starts a console session without requiring a launcher
-// script. Credentials never pass through a shell or command-line expansion.
-pub fn interactive() -> bool {
-    use std::io::IsTerminal;
-    std::env::args_os().len() == 1 && std::io::stdin().is_terminal()
+pub fn attach() {
+    use windows_sys::Win32::System::Console::*;
+    // GUI builds do not allocate a console on launch.
+    unsafe {
+        if AttachConsole(ATTACH_PARENT_PROCESS) == 0 && GetConsoleCP() == 0 {
+            AllocConsole();
+        }
+    }
 }
 
 fn read(prompt: &str) -> Result<String> {

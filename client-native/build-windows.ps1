@@ -15,9 +15,10 @@ try {
     Invoke-PuffCargo build --release --locked --target $target
     $metadata = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
     if ($LASTEXITCODE -ne 0) { throw 'Missing Cargo metadata' }
-    $binary = Join-Path $metadata.target_directory "$target\release\puff-native.exe"
-    & $binary --help
-    if ($LASTEXITCODE -ne 0) { throw 'Windows startup check failed' }
+    $binary = Join-Path $metadata.target_directory "$target\release\puff.exe"
+    $help = & $binary --help | Out-String
+    if ($LASTEXITCODE -ne 0 -or $help -notmatch 'Puff native voice') { throw 'Windows startup check failed' }
+    Write-Output $help
     Get-FileHash -Algorithm SHA256 $binary | Format-List
 } finally {
     Pop-Location

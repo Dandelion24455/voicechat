@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; font-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>Puff · 界面预览</title>
+<style>
+:root{
+ --bg:#1a1a1a;--ink:#ff7910;--sub:#a35314;--accent:#ff7910;--hover:#ff9036;
+ --edge:#482d18;--line:#482d18;--press:#312419;
+ --ui:system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+body{margin:0;min-height:100svh;display:grid;place-items:center;background:#101010;color:var(--ink);font:400 14px/1.5 var(--ui);padding:22px 12px;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+main{width:min(404px,100%);min-width:0}
+.window{background:var(--bg);border:1px solid var(--edge);border-radius:15px;overflow:hidden}
+header,.row,nav,.action,button,.check,.controls,.speaker{display:flex;align-items:center}
+header{padding:0 13px 0 25px;height:62px;gap:2px}
+.brand{margin-right:auto;font:italic 700 26px/1.2 "Segoe UI",system-ui,sans-serif;letter-spacing:-.02em;color:var(--accent)}
+button,select,input{font:inherit;color:inherit}
+button,select,input[type=checkbox],input[type=range]{cursor:pointer}
+button{border:0;appearance:none;background:none;justify-content:center;gap:7px;min-height:34px;padding:0 10px;border-radius:7px;white-space:nowrap;transition:background-color 105ms,color 105ms,transform 85ms}
+button:hover{background:var(--press);color:var(--ink)}
+button:active{transform:scale(.98)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+svg{width:18px;height:18px;stroke:currentColor;stroke-width:1.65;fill:none;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+header button,.controls button{width:34px;min-height:32px;padding:0;color:var(--sub)}
+.controls{gap:2px}
+.controls svg{width:16px}
+.controls button:last-child:hover{background:#e5484d;color:white}
+section{height:448px;display:flex;flex-direction:column;padding:21px 30px 30px}
+[hidden]{display:none!important}
+@keyframes arrive{from{opacity:.45;transform:translateY(3px)}to{opacity:1;transform:none}}
+.arrive{animation:arrive 125ms ease-out}
+h1,h2{font-family:var(--ui);line-height:1.4;margin:0}
+h1{font-size:20px;letter-spacing:-.5px;font-weight:700}
+h2{font-size:13px;font-weight:400;color:var(--sub)}
+.row{justify-content:space-between;gap:10px}
+.action{gap:10px}
+.action>*{flex:1}
+.primary,.line{border-radius:9px;height:42px;padding:0 19px;font:400 14px var(--ui)}
+.primary{background:var(--accent);color:var(--bg)}
+.primary:hover{background:var(--hover);color:var(--bg)}
+.line{background:var(--edge);border:1px solid var(--edge)}
+.line:hover{background:var(--press)}
+.field,select{appearance:none;display:block;width:100%;border:1px solid var(--edge);background:var(--edge);border-radius:9px;padding:0 13px;height:43px;min-width:0;transition:border-color 110ms}
+.field:hover,select:hover{border-color:var(--sub)}
+.field:focus,select:focus{border-color:var(--accent);outline:none}
+.field::placeholder{color:var(--ink)}
+label>.field,label>.entry,.choice{margin-top:8px}
+.entry,.choice{display:block;position:relative}
+.entry button{position:absolute;right:5px;top:5px;color:var(--sub);width:34px;min-height:33px;padding:0}
+.entry button:hover{color:var(--ink)}
+.entry input{padding-right:46px}
+select{padding-right:38px;height:39px;text-overflow:ellipsis}
+.choice svg{position:absolute;right:13px;top:11px;width:16px;pointer-events:none;color:var(--sub)}
+input[type=checkbox]{position:relative;appearance:none;width:16px;height:16px;flex-shrink:0;border:1px solid var(--edge);border-radius:5px;background:var(--bg);margin:0;transition:background 100ms,border-color 100ms}
+input[type=checkbox]:checked{background:var(--accent);border-color:var(--accent)}
+.check input:checked:after{position:absolute;content:"";width:7px;height:4px;left:3px;top:3px;border:solid var(--bg);border-width:0 0 1.7px 1.7px;transform:rotate(-45deg)}
+.check{gap:8px;cursor:pointer;align-self:flex-start}
+.check,.muted,small,nav button,#login label,#settings label,#register{font-size:13px}
+.muted,small{color:var(--sub)}
+small,output{font-variant-numeric:tabular-nums}
+.bottom{margin-top:auto}
+#login{padding:44px 40px 40px;gap:21px}
+#login input.field{font-size:15px;height:45px}
+#login .entry button{top:6px}
+#login .check{margin-top:-3px}
+#login .primary{margin-top:11px;width:100%;height:44px;letter-spacing:1px}
+#register{align-self:center;margin-top:-12px;color:var(--sub)}
+#register:hover,#create:hover,#done:hover{color:var(--hover);background:transparent}
+.list{border-top:1px solid var(--line);margin-top:12px;overflow:auto;scrollbar-width:thin}
+.list>*{display:flex;justify-content:space-between;align-items:center;width:100%;height:53px;flex-shrink:0;border-bottom:1px solid var(--line);border-radius:0;padding:0 2px}
+.list span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.list small{display:flex;align-items:center;gap:12px;margin-left:auto}
+.list svg{width:16px}
+#rooms button>span{font-weight:700}
+#rooms button:hover{color:var(--accent);background:transparent}
+#rooms button:hover svg{transform:translateX(2px);color:var(--accent)}
+#rooms svg{transition:transform 105ms}
+#lobby .row:nth-child(2){margin-top:29px}
+#lobby .bottom button{margin-left:-10px}
+#create,#done{margin-right:-9px;font-size:13px;color:var(--accent);font-family:var(--ui);font-weight:400}
+#newRoom{margin-top:9px}
+#code{text-transform:uppercase;letter-spacing:1px}
+#code::placeholder{letter-spacing:0}
+.room{display:flex;flex-direction:column;gap:5px;margin-bottom:28px}
+.room h1{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.invite{letter-spacing:1px;color:var(--ink);font-family:var(--ui);font-weight:400}
+.speaker{gap:6px;color:var(--accent);font-size:13px}
+#call .row.bottom{margin-bottom:23px;font-size:13px;color:var(--sub);gap:13px}
+#call output{width:40px;text-align:right}
+#mic{flex:1.38}
+input[type=range]{appearance:none;flex:1;min-width:0;margin:0;height:20px;background:transparent;--value:66.667%}
+input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:3px;background:linear-gradient(90deg,var(--accent) var(--value),var(--line) var(--value))}
+input[type=range]::-webkit-slider-thumb{appearance:none;width:14px;height:14px;background:var(--accent);border-radius:50%;margin-top:-5px}
+input[type=range]::-moz-range-progress{background:var(--accent)}
+input[type=range]::-moz-range-thumb{border:none;background:var(--accent)}
+#settings{gap:15px;padding-top:14px}
+#settings .list{margin-top:5px}
+#settings .list>*{height:43px;cursor:pointer}
+#settings small{margin-right:12px;font-size:12px}
+#settings input{border:none;background:var(--edge);width:32px;height:19px;border-radius:10px}
+#settings input:checked{background:var(--accent)}
+#settings input:after{content:"";position:absolute;left:2px;top:2px;width:15px;height:15px;border-radius:50%;background:var(--sub);transition:transform 120ms ease-out}
+#settings input:checked:after{background:var(--bg);transform:translateX(13px)}
+nav{justify-content:center;gap:20px;margin-top:19px;color:var(--sub)}
+nav button{border-radius:0;min-height:34px;padding:0 6px;position:relative}
+nav button[aria-current=page]{color:var(--ink);font-family:var(--ui);font-weight:400}
+nav button[aria-current=page]:after{content:"";position:absolute;bottom:0;width:17px;height:2px;border-radius:1px;background:var(--accent)}
+nav button:hover{background:transparent;color:var(--hover)}
+main.compact .window section{display:none}
+main.compact .window{border-radius:12px}
+main.compact{align-self:start;margin-top:max(0px,calc((100svh - 610px)/2))}
+@media(max-width:390px){#login{padding-inline:26px}section{padding-inline:19px}.primary,.line{padding-inline:12px}nav{gap:12px}}
+@media(max-height:630px){body{padding-block:9px}nav{margin-top:6px}}
+@media(prefers-reduced-motion:reduce){*,*:after{animation:none!important;transition:none!important}}
+</style>
+<svg style="display:none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="eye" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="gear" viewBox="0 0 24 24"><path d="M9.5 3 10 1.8h4L14.7 5l2 .9 2.9-1.3 2 3.5-2.4 2.2v3.4l2.4 2.2-2 3.5-2.9-1.3-2 .9-.7 3.2h-4L9.3 19l-2-.9-2.9 1.3-2-3.5 2.4-2.2v-3.4L2.4 8.1l2-3.5 2.9 1.3 2-.9Z"/><circle cx="12" cy="12" r="3.5"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+  <symbol id="audio" viewBox="0 0 24 24"><path d="M4 10v4m4-9v14m4-11v8m4-13v18m4-12v6"/></symbol>
+  <symbol id="microphone" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2m-7 9v3m-3 0h6"/></symbol>
+</svg>
+<main>
+ <div class="window">
+  <header>
+   <strong class="brand">Puff</strong>
+   <button data-page="settings" aria-label="设置" title="设置"><svg><use href="#gear"/></svg></button>
+   <div class="controls"><button id="minimize" aria-label="收起预览"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button><button id="close" aria-label="返回登录预览"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
+  </header>
+  <section id="login">
+   <label>用户名<input readonly class="field" value="Dandelion" aria-label="示例用户名"></label>
+   <label for="password">密码<span class="entry"><input readonly class="field" id="password" value="••••••••••" aria-label="示例密码"><button type="button" id="reveal" aria-label="显示示例密码" aria-pressed="false"><svg><use href="#eye"/></svg></button></span></label>
+   <label class="check"><input type="checkbox" checked>自动登录</label>
+   <button data-page="lobby" class="primary">登录</button>
+   <button class="register" id="register">注册账号</button>
+  </section>
+  <section id="lobby" hidden>
+   <div class="row"><input class="field" id="code" placeholder="四位邀请码" aria-label="四位邀请码" maxlength="4" autocomplete="off"><button id="join" class="primary">加入</button></div>
+   <div class="row"><h1>房间</h1><button id="create"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>创建</button></div>
+   <div class="row" id="newRoom" hidden><input class="field" id="name" placeholder="房间名" maxlength="16" aria-label="房间名" autocomplete="off"><button class="primary" id="confirm">创建</button></div>
+   <div class="list" id="rooms"></div>
+   <div class="row bottom"><button class="muted" data-page="login">切换账号</button></div>
+  </section>
+  <section id="call" hidden>
+   <div class="room"><h1 id="room">游戏小队</h1><small>邀请码　<span class="invite" id="roomCode">K7PV</span></small></div>
+   <div class="row"><h2>在线 · 3</h2></div>
+   <div class="list">
+    <div>Dandelion（我）<small id="state">已静音</small></div>
+    <div>River<span class="speaker"><svg><use href="#audio"/></svg>说话中</span></div>
+    <div>Luna</div>
+   </div>
+   <label class="row bottom">音量<input type="range" id="vol" min="0" max="150" value="100"><output id="percent">100%</output></label>
+   <div class="action"><button class="primary" id="mic"><svg><use href="#microphone"/></svg><span>开启麦克风</span></button><button class="line" data-page="lobby">离开房间</button></div>
+  </section>
+  <section id="settings" hidden>
+   <div class="row"><h1>设置</h1><button id="done">完成</button></div>
+   <label>麦克风<span class="choice"><select><option>系统默认</option><option>外部麦克风 (Realtek Audio)</option></select><svg><use href="#down"/></svg></span></label>
+   <label>耳机与扬声器<span class="choice"><select><option>系统默认</option><option>Headphones (Realtek Audio)</option></select><svg><use href="#down"/></svg></span></label>
+   <div class="list">
+    <label>开机启动<input type="checkbox"></label>
+    <label>自动加入上次房间<input type="checkbox"></label>
+    <label>入房静音<input id="muted" type="checkbox" checked></label>
+    <label>全局开关麦 <small>Ctrl + Alt + M</small><input type="checkbox" checked></label>
+   </div>
+  </section>
+ </div>
+ <nav aria-label="切换预览">
+  <button data-page="login" aria-current="page">登录</button>
+  <button data-page="lobby">大厅</button>
+  <button data-page="call">通话</button>
+  <button data-page="settings">设置</button>
+ </nav>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let page='login',previous='login',muted=true,register=false;
+function show(next,animate=true){
+ document.querySelector('main').classList.remove('compact');
+ if(next!==page && animate) $(next).classList.add('arrive');
+ if(next==='settings' && page!=='settings')previous=page;
+ page=next;
+ document.querySelectorAll('section').forEach(el=>el.hidden=el.id!==page);
+ document.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-current',b.dataset.page===page?'page':'false'));
+}
+document.addEventListener('animationend',e=>e.target.classList.remove('arrive'));
+$('minimize').onclick=()=>document.querySelector('main').classList.toggle('compact');
+$('close').onclick=()=>show('login');
+function reveal(on){
+ $('password').value=on?'demo-puff':'••••••••••';
+ $('reveal').setAttribute('aria-pressed',String(on));
+ $('reveal').setAttribute('aria-label',on?'隐藏示例密码':'显示示例密码');
+}
+$('reveal').onclick=()=>reveal($('reveal').getAttribute('aria-pressed')!=='true');
+document.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>show(b.dataset.page));
+$('done').onclick=()=>show(previous);
+$('register').onclick=()=>{
+ register=!register;
+ document.querySelector('#login .primary').textContent=register?'注册':'登录';
+ $('register').textContent=register?'已有账号，登录':'注册账号';
+};
+function mute(value){
+ muted=value;
+ $('state').textContent=value?'已静音':'已开麦';
+ $('mic').querySelector('span').textContent=value?'开启麦克风':'静音';
+}
+function enter(name,code){
+ $('room').textContent=name;
+ $('roomCode').textContent=code;
+ mute($('muted').checked);
+ show('call');
+}
+function add(name,code){
+ const b=document.createElement('button');
+ b.innerHTML='<span></span><small><span></span><svg><use href="#arrow"/></svg></small>';
+ b.firstChild.textContent=name;
+ b.querySelector('small span').textContent=code;
+ b.onclick=()=>enter(name,code);
+ $('rooms').append(b);
+}
+add('游戏小队','K7PV');add('周末开黑','M3RX');add('休息室','L9T2');
+$('create').onclick=()=>{$('newRoom').hidden=!$('newRoom').hidden;if(!$('newRoom').hidden)$('name').focus()};
+$('confirm').onclick=()=>{
+ const name=$('name').value.trim()||'新房间';
+ add(name,'N4HQ');$('newRoom').hidden=true;$('name').value='';enter(name,'N4HQ');
+};
+$('join').onclick=()=>{
+ const code=$('code').value.trim().toUpperCase()||'K7PV';
+ const room=[...$('rooms').children].find(b=>b.querySelector('small span').textContent===code);
+ if(room)room.click();else enter('语音房间',code);
+};
+$('mic').onclick=()=>mute(!muted);
+$('vol').oninput=e=>{
+ $('percent').textContent=e.target.value+'%';
+ e.target.style.setProperty('--value',100*e.target.value/e.target.max+'%');
+};
+document.addEventListener('keydown',e=>{
+ if(page==='call'&&e.key.toLowerCase()==='m'&&!e.repeat)mute(!muted);
+ if(page==='settings'&&e.key==='Escape')show(previous);
+ if(e.key==='Enter'&&e.target===$('code'))$('join').click();
+ if(e.key==='Enter'&&e.target===$('name'))$('confirm').click();
+});
+if(['login','lobby','call','settings'].includes(location.hash.slice(1))) show(location.hash.slice(1),false);
+</script>
+</html>

@@ -1,0 +1,158 @@
+use super::*;
+use std::ptr::null_mut;
+use tokio::sync::mpsc;
+use windows_sys::Win32::Graphics::Gdi::*;
+use winreg::{RegKey, enums::HKEY_CURRENT_USER};
+
+#[test]
+#[ignore = "needs a Windows desktop and a disposable preferences key"]
+fn desktop_lifecycle() -> Result<()> {
+    let root = RegKey::predef(HKEY_CURRENT_USER);
+    assert!(root.open_subkey(store::KEY).is_err());
+    struct Cleanup;
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = RegKey::predef(HKEY_CURRENT_USER).delete_subkey(store::KEY);
+        }
+    }
+    let _cleanup = Cleanup;
+    let shell = Shell::create()?.expect("test class available");
+    let (tx, mut tasks) = mpsc::unbounded_channel();
+    let worker = Worker {
+        tx,
+        rx: std::sync::mpsc::channel().1,
+        visible: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        thread: None,
+    };
+    let mut prefs = Settings {
+        autojoin: true,
+        muted: false,
+        hotkey: false,
+        ..Default::default()
+    };
+    prefs.account("Alice");
+    prefs.visit("recent-1");
+    let mut app = new_app(shell, worker, prefs, false);
+    app.change(Page::Login);
+    let scene = app.scene();
+    assert_eq!(scene.hit(200, 365), Some(LOGIN));
+    assert_eq!(scene.hit(297, 30), Some(SETTINGS));
+    render(&scene, "login")?;
+    app.action(REVEAL);
+    assert!(app.revealed);
+    app.action(SETTINGS);
+    assert!(!app.revealed);
+    app.action(START);
+    assert!(store::startup());
+    app.action(START);
+    assert!(!store::startup());
+    render(&app.scene(), "settings")?;
+    app.action(BACK);
+    assert!(Settings::load().autojoin);
+    let room = Room {
+        id: "recent-1".into(),
+        name: "今晚开黑".into(),
+        invite_code: "H64N".into(),
+    };
+    app.event(Event::Logged("Alice".into(), true, true));
+    assert!(matches!(tasks.try_recv(), Ok(Request::List)));
+    app.event(Event::Rooms(vec![room.clone()]));
+    let Request::Enter(Destination::Known(id), _, muted, _, mut stop) = tasks.try_recv()? else {
+        panic!("expected autojoin")
+    };
+    assert_eq!(id, room.id);
+    assert!(muted);
+    let ctrl = Controls::new(muted);
+    app.event(Event::Progress(room, ctrl.clone()));
+    app.event(Event::Ready);
+    app.event(Event::Members(vec!["Alice".into(), "Bob".into()]));
+    app.event(Event::Talking("Bob".into()));
+    app.action(VOLUME_BASE + 75);
+    assert_eq!(app.prefs.volume, 75);
+    assert_eq!(app.scene().hit(180, 402), Some(SLIDER));
+    app.action(MUTE);
+    assert!(!ctrl.muted());
+    app.event(Event::Level(-19));
+    render(&app.scene(), "call")?;
+    app.action(HIDE);
+    app.draw();
+    assert!(!app.worker.visible.load(Ordering::Relaxed));
+    app.action(MUTE);
+    assert!(ctrl.muted());
+    app.action(LEAVE);
+    assert!(stop.try_recv().is_ok());
+    assert!(matches!(tasks.try_recv(), Ok(Request::List)));
+    app.event(Event::Rooms(app.rooms.clone()));
+    assert!(app.page == Page::Lobby);
+    render(&app.scene(), "lobby")?;
+    app.action(NEW_ROOM);
+    assert_eq!(app.scene().hit(340, 100), Some(CREATE));
+    app.action(BACK);
+    assert_eq!(app.scene().hit(340, 100), Some(JOIN));
+    assert!(tasks.try_recv().is_err());
+    app.event(Event::SignedOut(true));
+    assert!(app.rooms.is_empty());
+    Ok(())
+}
+
+fn render(scene: &paint::Scene, page: &str) -> Result<()> {
+    let mut canvas = paint::Canvas::new()?;
+    for dpi in [96, 120, 144, 192] {
+        let (w, h) = (paint::WIDTH * dpi / 96, paint::HEIGHT * dpi / 96);
+        for ([x, y, width, height], _) in &scene.hits {
+            assert!(*x >= 0 && *y >= 0 && x + width <= paint::WIDTH && y + height <= paint::HEIGHT);
+        }
+        // Offscreen bitmap. Never capture the user's desktop.
+        unsafe {
+            let dc = CreateCompatibleDC(null_mut());
+            let bitmap = CreateBitmap(w, h, 1, 32, std::ptr::null());
+            let old = SelectObject(dc, bitmap);
+            let painted = canvas.render(dc as _, w, h, dpi as f32, scene);
+            let pixel = GetPixel(dc, 4, 4);
+            SelectObject(dc, old);
+            if dpi == 96
+                && let Some(dir) = std::env::var_os("PUFF_TEST_RENDER_DIR")
+            {
+                // Optional offscreen snapshots of these synthetic fixtures only.
+                let mut info = BITMAPINFO::default();
+                let bytes = (w * h * 4) as usize;
+                info.bmiHeader = BITMAPINFOHEADER {
+                    biSize: 40,
+                    biWidth: w,
+                    biHeight: h,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biSizeImage: bytes as u32,
+                    ..Default::default()
+                };
+                let mut data = vec![0u8; 54 + bytes];
+                data[..2].copy_from_slice(b"BM");
+                data[2..6].copy_from_slice(&(54 + bytes as u32).to_le_bytes());
+                data[10] = 54;
+                let lines = GetDIBits(
+                    dc,
+                    bitmap,
+                    0,
+                    h as u32,
+                    data[54..].as_mut_ptr().cast(),
+                    &mut info,
+                    DIB_RGB_COLORS,
+                );
+                assert_eq!(lines, h);
+                data[14..54].copy_from_slice(std::slice::from_raw_parts(
+                    (&info.bmiHeader as *const BITMAPINFOHEADER).cast(),
+                    40,
+                ));
+                std::fs::write(
+                    std::path::PathBuf::from(dir).join(format!("{page}.bmp")),
+                    data,
+                )?;
+            }
+            DeleteObject(bitmap);
+            DeleteDC(dc);
+            painted?;
+            assert_eq!(pixel, theme::BG.swap_bytes() >> 8);
+        }
+    }
+    Ok(())
+}

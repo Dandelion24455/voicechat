@@ -3,17 +3,20 @@ use std::num::NonZeroUsize;
 
 pub const HELP: &str = "\
 Puff native voice
-  puff-native --devices
-  puff-native --check-audio [--input N] [--output N]
-  puff-native USER CODE [--muted] [--input N] [--output N] [--hotkey]
-  puff-native USER CODE [--muted] --probe send.s16le receive.s16le
+  puff                       Windows desktop
+  puff --tray                Windows notification area
+  puff --cli                 Interactive console
+  puff --devices
+  puff --check-audio [--input N] [--output N]
+  puff USER CODE [--muted] [--input N] [--output N] [--hotkey]
+  puff USER CODE [--muted] --probe send.s16le receive.s16le
 
 Use --devices to find device numbers. Defaults to the system microphone
 and speakers. --check-audio plays a short tone and measures mic levels locally.
 Calls default to https://dandelions.fun and open the microphone on join.
 On Windows, --hotkey registers Ctrl+Alt+M to toggle mute while in game.";
 
-#[derive(Default, Debug)]
+#[derive(Default, Debug, Clone, Copy)]
 pub struct Devices {
     pub input: Option<NonZeroUsize>,
     pub output: Option<NonZeroUsize>,

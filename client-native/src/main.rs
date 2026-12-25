@@ -1,6 +1,10 @@
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
+
 mod api;
 mod audio;
 mod cli;
+#[cfg(windows)]
+mod desktop;
 mod rtc;
 #[cfg(windows)]
 mod win;
@@ -36,8 +40,22 @@ async fn advance(link: &mut Option<Link>) -> Result<()> {
     }
 }
 
+// Optional UI notifications run on the audio runtime. Never perform I/O here.
+trait Monitor {
+    fn ready(&self) {}
+    fn reconnecting(&self) {}
+    fn members(&self, _members: &[Value]) {}
+    fn speaker(&self, _name: &str) {}
+    fn meter(&self, _level: i8) {}
+    fn visible(&self) -> bool {
+        false
+    }
+}
+impl Monitor for () {}
+
 #[derive(Default)]
 struct Call {
+    producers: std::collections::HashMap<String, String>,
     ready_at: Option<Instant>,
     pt: u8,
     tx: Option<Link>,
@@ -48,7 +66,13 @@ struct Call {
 }
 
 impl Call {
-    async fn signal(&mut self, ws: &mut Socket, v: Value, audio: &Audio) -> Result<()> {
+    async fn signal(
+        &mut self,
+        ws: &mut Socket,
+        v: Value,
+        audio: &Audio,
+        ui: &dyn Monitor,
+    ) -> Result<()> {
         match text(&v, "type")? {
             "routerRtpCapabilities" => {
                 self.pt = rtc::payload_type(&v["routerRtpCapabilities"])?;
@@ -84,10 +108,23 @@ impl Call {
             }
             "produced" => self.published = true,
             "newProducer" => {
+                if let Some(name) = v["username"].as_str() {
+                    self.producers
+                        .insert(text(&v, "producerId")?.into(), name.into());
+                }
                 self.pending.insert(text(&v, "producerId")?.into());
+            }
+            "audioLevel" => {
+                if let Some(name) = v["producerId"]
+                    .as_str()
+                    .and_then(|id| self.producers.get(id))
+                {
+                    ui.speaker(name);
+                }
             }
             "producerClosed" => {
                 let id = text(&v, "producerId")?;
+                self.producers.remove(id);
                 self.pending.remove(id);
                 self.requested.remove(id);
                 if let Some(rx) = &mut self.rx {
@@ -109,7 +146,14 @@ impl Call {
         Ok(())
     }
 
-    async fn run(&mut self, mut media: Socket, mut room: Socket, audio: &mut Audio) -> Result<()> {
+    async fn run(
+        &mut self,
+        mut media: Socket,
+        mut room: Socket,
+        audio: &mut Audio,
+        ui: &dyn Monitor,
+    ) -> Result<()> {
+        let mut peak = -127;
         let mut encoder = Encoder::new(48000, Channels::Mono, Application::Voip)?;
         encoder.set_complexity(5)?;
         encoder.set_bitrate(Bitrate::Bits(32000))?;
@@ -148,6 +192,7 @@ impl Call {
                 {
                     audio.reset();
                     self.ready_at = Some(Instant::now());
+                    ui.ready();
                     eprintln!("ready in {:.0} ms", start.elapsed().as_secs_f64() * 1000.);
                 }
             }
@@ -160,7 +205,7 @@ impl Call {
                     Message::Text(raw) => {
                         let msg: Value = serde_json::from_str(&raw)?;
                         if msg["type"] == "pong" { last_pong = Instant::now(); }
-                        self.signal(&mut media, msg, audio).await?;
+                        self.signal(&mut media, msg, audio,ui).await?;
                     }
                     Message::Ping(_) => media.flush().await?,
                     Message::Close(_) => bail!("media WS closed"),
@@ -172,6 +217,7 @@ impl Call {
                         Message::Text(raw) => {
                             let v: Value = serde_json::from_str(&raw)?;
                             if let Some(m) = v["members"].as_array() {
+                                ui.members(m);
                                 eprintln!("members={}", m.len());
                             }
                         }
@@ -187,7 +233,13 @@ impl Call {
                     let power = pcm.iter().map(|s| s * s).sum::<f32>() / pcm.len() as f32;
                     let level = (10. * power.log10()).clamp(-127., 0.) as i8;
                     let n = encoder.encode_float(&pcm, &mut encoded)?;
-                    self.tx.as_mut().unwrap().send(&encoded[..n], level)?;
+                    let tx = self.tx.as_mut().unwrap();
+                    tx.send(&encoded[..n], level)?;
+                    peak = peak.max(level);
+                    if tx.sent.is_multiple_of(5) {
+                        if ui.visible() { ui.meter(peak); }
+                        peak = -127;
+                    }
                 }
                 _ = report.tick() => {
                     #[cfg(windows)]
@@ -220,12 +272,12 @@ fn retry_delay(attempt: u32) -> Option<Duration> {
     (attempt < 8).then(|| Duration::from_secs((1u64 << attempt).min(15)))
 }
 
-async fn supervise(api: &Api, id: &str, mut audio: Audio) -> Result<()> {
+async fn supervise(api: &Api, id: &str, audio: &mut Audio, ui: &dyn Monitor) -> Result<()> {
     let mut attempt = 0;
     loop {
         let mut call = Call::default();
         let error = match api.connect(id).await {
-            Ok((media, room)) => match call.run(media, room, &mut audio).await {
+            Ok((media, room)) => match call.run(media, room, audio, ui).await {
                 Ok(()) => return Ok(()),
                 Err(e) => e,
             },
@@ -241,6 +293,7 @@ async fn supervise(api: &Api, id: &str, mut audio: Audio) -> Result<()> {
             attempt = 0;
         }
         drop(call);
+        ui.reconnecting();
         audio.reset();
         let Some(delay) = retry_delay(attempt) else {
             return Err(error.context("reconnect limit reached"));
@@ -254,7 +307,7 @@ async fn supervise(api: &Api, id: &str, mut audio: Audio) -> Result<()> {
     }
 }
 
-async fn session(api: &Api, id: &str, audio: Audio, hotkey: bool) -> Result<()> {
+async fn session(api: &Api, id: &str, mut audio: Audio, hotkey: bool) -> Result<()> {
     let controls = audio.controls();
     let (keys, mut input) = tokio::sync::mpsc::channel(4);
     #[cfg(windows)]
@@ -280,7 +333,7 @@ async fn session(api: &Api, id: &str, audio: Audio, hotkey: bool) -> Result<()> 
         let _ = hotkey;
         std::future::pending::<()>().await
     };
-    let run = supervise(api, id, audio);
+    let run = supervise(api, id, &mut audio, &());
     tokio::pin!(interrupt, run, hotkeys);
     loop {
         tokio::select! {
@@ -302,7 +355,13 @@ async fn session(api: &Api, id: &str, audio: Audio, hotkey: bool) -> Result<()> 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     #[cfg(windows)]
-    if win::interactive() {
+    if std::env::args_os().len() == 1 || std::env::args().nth(1).as_deref() == Some("--tray") {
+        return desktop::run(std::env::args_os().len() > 1);
+    }
+    #[cfg(windows)]
+    win::attach();
+    #[cfg(windows)]
+    if std::env::args().nth(1).as_deref() == Some("--cli") {
         let result = match win::prompt() {
             Ok(command) => execute(command).await,
             Err(err) => Err(err),

@@ -173,10 +173,11 @@ struct Capture {
 pub struct Controls {
     capture: Arc<Mutex<Capture>>,
     volume: Arc<AtomicU8>,
+    mixer: Arc<Mutex<Mixer>>,
 }
 
 impl Controls {
-    fn new(muted: bool) -> Self {
+    pub(crate) fn new(muted: bool) -> Self {
         Self {
             capture: Arc::new(Mutex::new(Capture {
                 queue: Samples::with_capacity(LIMIT),
@@ -184,6 +185,7 @@ impl Controls {
                 epoch: 0,
             })),
             volume: Arc::new(AtomicU8::new(100)),
+            mixer: Arc::new(Mutex::new(Mixer::new())),
         }
     }
 
@@ -201,6 +203,25 @@ impl Controls {
 
     pub fn set_volume(&self, volume: u8) {
         self.volume.store(volume, Ordering::Relaxed);
+    }
+
+    // Earcon goes directly to local playback, never to the encoder. Build it
+    // before taking the mixer lock so the audio callback is not held up.
+    #[cfg(windows)]
+    pub fn toggle_with_cue(&self) {
+        let muted = self.toggle();
+        let notes = if muted { [740., 494.] } else { [494., 740.] };
+        let cue: Samples = notes
+            .into_iter()
+            .flat_map(|hz| {
+                (0..1920).map(move |i| {
+                    let t = i as f32 / 48000.;
+                    let fade = (std::f32::consts::PI * i as f32 / 1920.).sin();
+                    0.045 * fade * (std::f32::consts::TAU * hz * t).sin()
+                })
+            })
+            .collect();
+        self.mixer.lock().unwrap().insert("puffcue".into(), cue);
     }
 }
 
@@ -286,7 +307,7 @@ pub struct Audio {
 impl Audio {
     pub fn open(files: Option<(String, String)>, muted: bool, devices: Devices) -> Result<Self> {
         let controls = Controls::new(muted);
-        let mixer = Arc::new(Mutex::new(Mixer::new()));
+        let mixer = controls.mixer.clone();
         let mut result = Self {
             controls: controls.clone(),
             mixer: mixer.clone(),
@@ -297,8 +318,10 @@ impl Audio {
             let raw = std::fs::read(input)?;
             ensure!(!raw.is_empty() && raw.len() % 2 == 0, "expected s16le PCM");
             let input = raw
-                .chunks_exact(2)
-                .map(|v| i16::from_le_bytes([v[0], v[1]]) as f32 / 32768.)
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&v| i16::from_le_bytes(v) as f32 / 32768.)
                 .collect();
             let output = BufWriter::new(std::fs::File::create_new(output)?);
             result.probe = Some(Probe {
@@ -426,8 +449,8 @@ impl Audio {
                 self.controls.volume.load(Ordering::Relaxed),
             );
             let mut bytes = [0; FRAME * 2];
-            for (b, sample) in bytes.chunks_exact_mut(2).zip(buf.iter()) {
-                b.copy_from_slice(&((*sample * 32767.) as i16).to_le_bytes());
+            for (b, sample) in bytes.as_chunks_mut::<2>().0.iter_mut().zip(buf.iter()) {
+                *b = ((*sample * 32767.) as i16).to_le_bytes();
             }
             p.output.write_all(&bytes)?;
             let muted = self.controls.muted();
@@ -521,5 +544,19 @@ mod tests {
             c.volume.load(Ordering::Relaxed),
         );
         assert_eq!(out, [8192, 8192]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn earcons_only_reach_playback() {
+        let c = Controls::new(true);
+        c.toggle_with_cue();
+        assert!(!c.muted());
+        assert!(c.capture.lock().unwrap().queue.is_empty());
+        let opening = c.mixer.lock().unwrap()[&Mid::from("puffcue")].clone();
+        c.toggle_with_cue();
+        assert!(c.muted());
+        assert_ne!(opening, c.mixer.lock().unwrap()[&Mid::from("puffcue")]);
+        assert!(opening.len() <= LIMIT);
     }
 }

@@ -3,5 +3,4 @@
 在 Windows 上完整解压，使用 Codex 打开包含 Cargo.toml 和 AGENTS.md 的 client-native 文件夹。
 给 Codex 发送“阅读 AGENTS.md，接手 Puff 的 Windows 原生客户端。先跑本地测试和设备枚举，检查编译环境，再继续实机验证。”
 
-只想先体验时，双击 prebuilt 文件夹里的 puff-native.exe。选 2 先做耳麦自检。详见 WINDOWS.md。
-压缩包内的两个 exe 均为未签名测试版。解压后可直接做第一轮检查，不必安装 Rust。
+新版为 Windows x64 原生图形客户端，运行 target\x86_64-pc-windows-msvc\release\puff.exe 或便携包中的 puff.exe。请阅读 WINDOWS.md。原 prebuilt 下的 GNU 控制台版本仅供对照。程序均为未签名测试版。

@@ -268,7 +268,7 @@ def run(options):
 
 if __name__ == "__main__":
     parser=argparse.ArgumentParser()
-    parser.add_argument("--binary", type=Path, default=ROOT/"target/release/puff-native")
+    parser.add_argument("--binary", type=Path, default=ROOT/"target/release/puff")
     parser.add_argument("--seconds",type=int,default=20)
     parser.add_argument("--reconnect",action="store_true")
     parser.add_argument("--five",action="store_true")

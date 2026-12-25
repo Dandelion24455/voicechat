@@ -1,10 +1,10 @@
 # Puff 原生语音原型
 
-本目录是独立的 Rust 命令行程序。它通过 Puff 现有 REST、房间 WebSocket、媒体 WebSocket 和 mediasoup UDP 端口通话。运行时不需要浏览器、WebView、Node 或 Go。Windows x64 为主要目标平台，Apple Silicon macOS 用于本地回归测试。
+本目录是独立的 Rust 原生语音客户端。Windows x64 桌面窗口使用 Win32、Direct2D 和 DirectWrite，与控制台模式共用 REST、WebSocket、Opus 和 mediasoup UDP 语音内核。运行时不需要浏览器、WebView、Node 或 Go。Apple Silicon macOS 可用于命令行回归测试。
 
 ## Windows x64
 
-见 [Windows 使用和验证说明](WINDOWS.md)。便携包位于 target/Puff-Windows-x64.zip。双击进入中文控制台菜单，回车静音入房，也可先做本地耳麦自检。直接在命令行传入用户和邀请码时保留原有的开麦默认值。
+见 [Windows 使用和验证说明](WINDOWS.md)。双击 puff.exe 打开窗口，--tray 启动到托盘，--cli 使用原交互菜单。自动入房始终静音。直接在命令行传入用户和邀请码时保留原有的开麦默认值。
 
 Windows 原生编译可使用安装了 Visual Studio C++ 桌面工具、Windows SDK、CMake、NASM 和 Rust x64 MSVC 的 Developer PowerShell，在本目录运行以下命令。
 
@@ -12,14 +12,20 @@ Windows 原生编译可使用安装了 Visual Studio C++ 桌面工具、Windows 
 .\build-windows.ps1
 ```
 
-脚本会测试、构建并运行 --help 检查。本次交付使用 Mac 上的 Rust x86_64-pc-windows-gnu 目标和 Zig 0.13 交叉工具链，Opus 静态链接。Windows MSVC 脚本与实机功能待验证。
+脚本会测试、构建并运行 --help 检查。程序生成在 target/x86_64-pc-windows-msvc/release/puff.exe。旧 prebuilt 目录为原 GNU 版控制台快照，不包含 GUI。若 Opus 卡在 MSBuild，可在当前 PowerShell 设置 `$env:CARGO_BUILD_JOBS='1'` 和 `$env:MSBUILDDISABLENODEREUSE='1'` 再试。
+
+两项独立的 Windows 集成测试需要可交互的桌面、本机回环网络和测试凭据存储。测试使用专用凭据名、临时注册表项和模拟 HTTP 响应，不写入实际的开机启动项。请在普通 Windows 用户环境运行。
+
+```powershell
+cargo test --release --locked --target x86_64-pc-windows-msvc -- --ignored --test-threads=1
+```
 
 ## 通用命令行
 
 在本目录运行下面的命令，把 alice 和 K7PV 换成已有用户名和四位邀请码。密码在终端隐藏输入。默认连接 https://dandelions.fun。默认入房即开麦。加上 `--muted` 可静音加入，建议佩戴耳机。首次使用可能需要给终端授予麦克风权限。
 
 ```sh
-./target/release/puff-native alice K7PV
+./target/release/puff alice K7PV
 ```
 
 - 输入 `m` 并回车切换静音。静音期间输入设备仍打开，客户端丢弃采集样本，向编码器送入零值。切换时清空采集队列。
@@ -45,6 +51,7 @@ cargo clippy --release --locked --all-targets -- -D warnings
 | 文件 | 职责 |
 |---|---|
 | src/cli.rs | 解析设备选择、检查模式和入房参数 |
+| src/desktop/ | Win32 消息、托盘、绘制、设置、凭据、登录和语音工作线程 |
 | src/win.rs | Windows 交互菜单、全局热键、进程 CPU 和工作集采样 |
 | src/api.rs | 登录、按邀请码入房、取得媒体令牌、连接两条信令通道、注销 |
 | src/main.rs | 处理信令、心跳、自动重连、命令和会话退出，按 20 ms 周期编码 Opus |
@@ -54,9 +61,9 @@ cargo clippy --release --locked --all-targets -- -D warnings
 客户端使用 48 kHz 单声道 Opus、32 kbit/s、编码复杂度 5。以现有 SFU 的 UDP 候选为目标，依赖服务器提供可达的媒体地址。设备优先使用 48 kHz，其次选择 44.1 kHz，必要时回退到设备的 8–96 kHz 默认格式。支持线性重采样以及 f32、i16、u16 样本格式。采集和每路播放队列各自最多缓存 100 ms，超限丢弃最早的样本。
 
 - 任一信令连接断开、心跳超时或 ICE 断开时，清空旧队列，重新申请媒体令牌并重建两条信令连接与收发传输。保留静音和音量，重试期间仍可输入命令。房间信令单独中断也会短暂中断声音。
-- 依次等待 1、2、4、8、15、15、15、15 秒。媒体就绪并持续 30 秒后重置重试次数。登录或最初按邀请码入房失败直接退出。重连遇到 401、403、404 时停止，登录过期需要重新运行。
+- 依次等待 1、2、4、8、15、15、15、15 秒。媒体就绪并持续 30 秒后重置重试次数。命令行遇到认证过期需要重新登录。GUI 在开启自动登录且有本机凭据时，会在房间请求收到 401 时尝试重新登录。
 - 接收端仅在 RTP 序号与时间戳均符合丢失 1–3 个 20 ms 包时尝试补偿。优先用后续 Opus 包携带的冗余信息补上一帧，其余由解码器估算。concealed 表示补偿帧数，不能用来判断原始语音是否完整恢复。
-- 尚无 TCP 媒体回退、设备热切换、原生降噪或回声消除。麦克风和播放设备未做实机通话验证。
+- 尚无 TCP 媒体回退、设备热切换、原生降噪或回声消除。建议使用耳机。
 
 ## 本地互通测试
 

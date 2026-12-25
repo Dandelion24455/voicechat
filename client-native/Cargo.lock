@@ -1744,11 +1744,14 @@ dependencies = [
  "opus",
  "reqwest",
  "rpassword",
+ "serde",
  "serde_json",
  "str0m",
  "tokio",
  "tokio-tungstenite",
+ "windows",
  "windows-sys 0.61.2",
+ "winreg",
 ]
 
 [[package]]

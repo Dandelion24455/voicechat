@@ -49,7 +49,7 @@ impl Api {
         })
     }
 
-    async fn request(&self, path: &str, body: Option<Value>) -> Result<Value> {
+    pub(crate) async fn request(&self, path: &str, body: Option<Value>) -> Result<Value> {
         let url = self.base.join(&format!("/api/{path}"))?;
         let mut req = if let Some(body) = body {
             self.client.post(url).json(&body)
@@ -66,9 +66,18 @@ impl Api {
     }
 
     pub async fn login(&mut self, username: &str, password: &str) -> Result<()> {
+        self.authenticate(username, password, false).await
+    }
+
+    pub async fn authenticate(
+        &mut self,
+        username: &str,
+        password: &str,
+        register: bool,
+    ) -> Result<()> {
         let data = self
             .request(
-                "login",
+                if register { "register" } else { "login" },
                 Some(json!({"username":username,"password":password})),
             )
             .await?;
