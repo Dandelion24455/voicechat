@@ -6,6 +6,8 @@
 
 ## Windows x64
 
+v0.6.0 支持本地 RNNoise 麦克风降噪。设置或通话中可开启，默认保留原声。命令行入房可加 `--rnnoise`，通话中输入 `n` 切换。
+
 见 [Windows 使用和验证说明](WINDOWS.md)。双击 puff.exe 打开窗口，--tray 启动到托盘，--cli 使用原交互菜单。自动入房始终静音。直接在命令行传入用户和邀请码时保留原有的开麦默认值。
 
 Windows 原生编译可使用安装了 Visual Studio C++ 桌面工具、Windows SDK、CMake、NASM 和 Rust x64 MSVC 的 Developer PowerShell，在本目录运行以下命令。
@@ -58,6 +60,7 @@ cargo clippy --release --locked --all-targets -- -D warnings
 | src/api.rs | 登录、按邀请码入房、取得媒体令牌、连接两条信令通道、注销 |
 | src/main.rs | 处理信令、心跳、自动重连、命令和会话退出，按 20 ms 周期编码 Opus |
 | src/rtc.rs | 使用 str0m Direct API 对接 mediasoup 提供的 ICE、DTLS 和 RTP 参数，独立收发传输、按 SSRC 订阅、解码与短时丢包补偿 |
+| src/denoise.rs | 发送端 RNNoise、静音与模式切换时的状态管理 |
 | src/audio.rs | CPAL 默认设备、重采样、静音、限长缓冲区、音量与混音、文件测试模式 |
 
 客户端使用 48 kHz 单声道 Opus、32 kbit/s、编码复杂度 5。以现有 SFU 的 UDP 候选为目标，依赖服务器提供可达的媒体地址。设备优先使用 48 kHz，其次选择 44.1 kHz，必要时回退到设备的 8–96 kHz 默认格式。支持线性重采样以及 f32、i16、u16 样本格式。采集和每路播放队列各自最多缓存 100 ms，超限丢弃最早的样本。

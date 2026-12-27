@@ -2,14 +2,14 @@ use super::{paint::*, theme::*, *};
 
 impl Scene {
     fn toggle(&mut self, y: i32, id: i32, label: &str, on: bool) {
-        self.label([30, y, 250, 44], label, 14, INK);
-        self.shape([341, y + 12, 33, 20], 10, if on { ACCENT } else { FIELD });
+        self.label([30, y, 250, 36], label, 14, INK);
+        self.shape([341, y + 8, 33, 20], 10, if on { ACCENT } else { FIELD });
         self.shape(
-            [if on { 356 } else { 343 }, y + 14, 16, 16],
+            [if on { 356 } else { 343 }, y + 10, 16, 16],
             8,
             if on { BG } else { SECONDARY },
         );
-        self.hits.push(([30, y, 344, 44], id));
+        self.hits.push(([30, y, 344, 36], id));
     }
     fn divider(&mut self, y: i32) {
         self.shape([30, y, 344, 1], 0, LINE)
@@ -161,6 +161,17 @@ impl App {
             "连接中…".into()
         };
         s.label([30, 143, 175, 32], status, 13, SECONDARY);
+        let enabled = self.controls.as_ref().is_some_and(Controls::denoise);
+        s.link(
+            [287, 143, 94, 32],
+            DENOISE,
+            if enabled {
+                "降噪已开"
+            } else {
+                "降噪已关"
+            },
+            if enabled { ACCENT } else { SECONDARY },
+        );
         s.pages(143, self.offset, self.members.len(), 5);
         s.divider(180);
         for (i, name) in self.members.iter().skip(self.offset).take(5).enumerate() {
@@ -242,8 +253,9 @@ impl App {
         s.label([30, 109, 310, 23], "麦克风", 13, INK);
         s.label([30, 178, 310, 23], "耳机与扬声器", 13, INK);
         s.button([30, 254, 344, 36], CHECK, "耳麦自检", FIELD);
-        s.divider(302);
+        s.divider(298);
         for (i, (id, label, on)) in [
+            (DENOISE, "RNNoise 降噪", self.prefs.denoise),
             (START, "开机启动到托盘", self.starting),
             (AUTOJOIN, "自动加入上次房间（静音）", self.prefs.autojoin),
             (MUTED, "手动入房静音", self.prefs.muted),
@@ -252,10 +264,10 @@ impl App {
         .into_iter()
         .enumerate()
         {
-            let y = 303 + 44 * i as i32;
+            let y = 299 + 36 * i as i32;
             s.toggle(y, id, label, on);
-            s.divider(y + 43)
+            s.divider(y + 35)
         }
-        s.label([224, 435, 112, 44], "Ctrl + Alt + M", 13, SECONDARY);
+        s.label([224, 443, 112, 36], "Ctrl + Alt + M", 13, SECONDARY);
     }
 }

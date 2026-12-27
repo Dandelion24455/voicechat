@@ -9,8 +9,8 @@ Puff native voice
   puff --version             Show client version
   puff --devices
   puff --check-audio [--input N] [--output N]
-  puff USER CODE [--muted] [--input N] [--output N] [--hotkey]
-  puff USER CODE [--muted] --probe send.s16le receive.s16le
+  puff USER CODE [--muted] [--rnnoise] [--input N] [--output N] [--hotkey]
+  puff USER CODE [--muted] [--rnnoise] --probe send.s16le receive.s16le
 
 Use --devices to find device numbers. Defaults to the system microphone
 and speakers. --check-audio plays a short tone and measures mic levels locally.
@@ -35,6 +35,7 @@ pub enum Command {
         devices: Devices,
         muted: bool,
         hotkey: bool,
+        denoise: bool,
         files: Option<(String, String)>,
     },
 }
@@ -44,11 +45,13 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command> {
     let mut positional = Vec::new();
     let mut devices = Devices::default();
     let mut files = None;
+    let mut denoise = false;
     let (mut muted, mut hotkey, mut check, mut list) = (false, false, false, false);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "-h" | "--help" => return Ok(Command::Help),
             "-V" | "--version" => return Ok(Command::Version),
+            "--rnnoise" => denoise = true,
             "--muted" => muted = true,
             "--hotkey" => hotkey = true,
             "--devices" => list = true,
@@ -81,7 +84,12 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command> {
     let selected = devices.input.is_some() || devices.output.is_some();
     if check || list {
         ensure!(
-            check != list && positional.is_empty() && !muted && !hotkey && files.is_none(),
+            check != list
+                && positional.is_empty()
+                && !denoise
+                && !muted
+                && !hotkey
+                && files.is_none(),
             "audio diagnostics cannot be combined with a call or another mode"
         );
         ensure!(!list || !selected, "use --devices alone");
@@ -99,7 +107,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command> {
         files.is_none() || !selected,
         "--probe does not use audio devices"
     );
-    if positional.is_empty() && !selected && !muted && !hotkey && files.is_none() {
+    if positional.is_empty() && !selected && !denoise && !muted && !hotkey && files.is_none() {
         return Ok(Command::Help);
     }
     let [user, code]: [String; 2] = positional
@@ -116,6 +124,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command> {
         devices,
         muted,
         hotkey,
+        denoise,
         files,
     })
 }
@@ -151,6 +160,18 @@ mod tests {
         assert_eq!(cmd("a ab23 --hotkey").is_ok(), cfg!(windows));
     }
 
+    #[test]
+    fn denoise_is_opt_in_for_calls_and_probes() {
+        assert!(matches!(
+            cmd("a ab23"),
+            Ok(Command::Join { denoise: false, .. })
+        ));
+        assert!(matches!(
+            cmd("a ab23 --probe in out --rnnoise"),
+            Ok(Command::Join { denoise: true, .. })
+        ));
+        assert!(cmd("--check-audio --rnnoise").is_err());
+    }
     #[test]
     fn reject_ambiguous_modes() {
         for line in [

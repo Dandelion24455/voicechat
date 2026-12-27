@@ -190,6 +190,7 @@ fn config(device: &Device, input: bool) -> Result<SupportedStreamConfig> {
 struct Capture {
     queue: Samples,
     muted: bool,
+    denoise: bool,
     epoch: u64,
 }
 
@@ -209,6 +210,7 @@ impl Controls {
                 queue: Samples::with_capacity(LIMIT),
                 muted,
                 epoch: 0,
+                denoise: false,
             })),
             volume: Arc::new(AtomicU8::new(100)),
             mixer: Arc::new(Mutex::new(Mixer::new())),
@@ -222,6 +224,17 @@ impl Controls {
         c.epoch += 1;
         self.mixer.lock().unwrap().clear();
     }
+    pub fn set_denoise(&self, enabled: bool) {
+        let mut c = self.capture.lock().unwrap();
+        if c.denoise != enabled {
+            c.denoise = enabled;
+            c.epoch += 1;
+        }
+    }
+    pub fn denoise(&self) -> bool {
+        self.capture.lock().unwrap().denoise
+    }
+
     pub fn muted(&self) -> bool {
         self.capture.lock().unwrap().muted
     }
@@ -675,7 +688,30 @@ impl Audio {
         self.mixer.lock().unwrap().clear();
     }
 
-    pub fn frame(&mut self) -> Result<[f32; FRAME]> {
+    pub fn send_frame(
+        &mut self,
+        filter: &mut crate::denoise::SendFilter,
+    ) -> Result<([f32; FRAME], bool)> {
+        let (epoch, muted, enabled) = {
+            let c = self.controls.capture.lock().unwrap();
+            (c.epoch, c.muted || self.recovering(), c.denoise)
+        };
+        let mut pcm = self.frame()?;
+        // No capture lock during inference. Discard a frame racing mute or recovery.
+        let ok = filter.process(&mut pcm, epoch, muted, enabled);
+        let mut c = self.controls.capture.lock().unwrap();
+        if epoch != c.epoch || c.muted || self.recovering() {
+            pcm.fill(0.);
+            return Ok((pcm, true));
+        }
+        if !ok {
+            c.denoise = false;
+            c.epoch += 1;
+        }
+        Ok((pcm, ok))
+    }
+
+    fn frame(&mut self) -> Result<[f32; FRAME]> {
         ensure!(
             !self
                 .devices
@@ -727,6 +763,41 @@ impl Audio {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn send_chain_drops_audio_during_recovery_and_resets_on_unmute() {
+        let controls = Controls::new(false);
+        controls.set_denoise(true);
+        let mut audio = Audio {
+            controls: controls.clone(),
+            mixer: controls.mixer.clone(),
+            devices: None,
+            probe: None,
+        };
+        let mut filter = crate::denoise::SendFilter::default();
+        let feed = || {
+            controls
+                .capture
+                .lock()
+                .unwrap()
+                .queue
+                .extend((0..FRAME).map(|i| 0.25 * (i as f32 * 0.1).sin()))
+        };
+        feed();
+        let (out, ok) = audio.send_frame(&mut filter).unwrap();
+        assert!(ok && out.iter().any(|x| x.abs() > 0.000001));
+        controls.recovering.store(true, Ordering::Release);
+        feed();
+        assert_eq!(audio.send_frame(&mut filter).unwrap().0, [0.; FRAME]);
+        controls.disconnect();
+        controls.recovering.store(false, Ordering::Release);
+        assert!(controls.muted());
+        assert_eq!(audio.send_frame(&mut filter).unwrap().0, [0.; FRAME]);
+        assert!(!controls.toggle());
+        assert_eq!(audio.send_frame(&mut filter).unwrap().0, [0.; FRAME]);
+        feed();
+        audio.reset();
+        assert_eq!(audio.send_frame(&mut filter).unwrap().0, [0.; FRAME]);
+    }
     #[test]
     fn device_recovery_retries_and_requires_both_callbacks() {
         let old = Arc::new(Pulse::default());

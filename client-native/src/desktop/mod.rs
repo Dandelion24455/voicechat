@@ -45,6 +45,8 @@ const START: i32 = 22;
 const LEAVE: i32 = 23;
 const REVEAL: i32 = 24;
 const NEW_ROOM: i32 = 25;
+const DENOISE_ERROR: &str = "RNNoise 不可用，已切回原声";
+const DENOISE: i32 = 26;
 const ROOM_BASE: i32 = 100;
 
 struct App {
@@ -293,6 +295,7 @@ impl App {
                 to,
                 devices,
                 automatic || self.prefs.muted,
+                self.prefs.denoise,
                 self.prefs.volume,
                 rx,
             ),
@@ -321,6 +324,17 @@ impl App {
             return;
         }
         if self.busy {
+            return;
+        }
+        if id == DENOISE && matches!(self.page, Page::Settings | Page::Call) {
+            self.prefs.denoise = !self.prefs.denoise;
+            if let Some(c) = &self.controls {
+                c.set_denoise(self.prefs.denoise);
+            }
+            if self.notice == DENOISE_ERROR {
+                self.notice = "";
+            }
+            self.save();
             return;
         }
         if id == SETTINGS && matches!(self.page, Page::Lobby | Page::Login) {
@@ -563,6 +577,11 @@ impl App {
                     self.save()
                 }
                 self.update_tip()
+            }
+            Event::DenoiseFailed => {
+                self.prefs.denoise = false;
+                self.notice = DENOISE_ERROR;
+                self.save();
             }
             Event::DeviceState(recovering) => {
                 self.level = -127;

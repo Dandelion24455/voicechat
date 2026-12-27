@@ -3,6 +3,7 @@
 mod api;
 mod audio;
 mod cli;
+mod denoise;
 #[cfg(windows)]
 mod desktop;
 mod rtc;
@@ -43,6 +44,7 @@ async fn advance(link: &mut Option<Link>) -> Result<()> {
 // Optional UI notifications run on the audio runtime. Never perform I/O here.
 trait Monitor {
     fn ready(&self) {}
+    fn denoise_failed(&self) {}
     fn device_state(&self, _recovering: bool) {}
     fn reconnecting(&self) {}
     fn members(&self, _members: &[Value]) {}
@@ -64,6 +66,15 @@ struct Call {
     published: bool,
     pending: HashSet<String>,
     requested: HashSet<String>,
+}
+
+fn voice_encoder() -> Result<Encoder> {
+    let mut encoder = Encoder::new(48000, Channels::Mono, Application::Voip)?;
+    encoder.set_complexity(5)?;
+    encoder.set_bitrate(Bitrate::Bits(32000))?;
+    encoder.set_inband_fec(true)?;
+    encoder.set_packet_loss_perc(5)?;
+    Ok(encoder)
 }
 
 impl Call {
@@ -154,13 +165,10 @@ impl Call {
         audio: &mut Audio,
         ui: &dyn Monitor,
     ) -> Result<()> {
+        let mut filter = denoise::SendFilter::default();
         let mut peak = -127;
         let mut recovering = false;
-        let mut encoder = Encoder::new(48000, Channels::Mono, Application::Voip)?;
-        encoder.set_complexity(5)?;
-        encoder.set_bitrate(Bitrate::Bits(32000))?;
-        encoder.set_inband_fec(true)?;
-        encoder.set_packet_loss_perc(5)?;
+        let mut encoder = voice_encoder()?;
         let mut encoded = [0; 1500];
         let mut tick = interval(Duration::from_millis(20));
         tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
@@ -236,7 +244,11 @@ impl Call {
                         recovering = current;
                         ui.device_state(recovering);
                     }
-                    let pcm = audio.frame().context(AudioFailure)?;
+                    let (pcm, ok) = audio.send_frame(&mut filter).context(AudioFailure)?;
+                    if !ok {
+                        eprintln!("RNNoise unavailable, using raw microphone audio");
+                        ui.denoise_failed();
+                    }
                     let power = pcm.iter().map(|s| s * s).sum::<f32>() / pcm.len() as f32;
                     let level = (10. * power.log10()).clamp(-127., 0.) as i8;
                     let n = encoder.encode_float(&pcm, &mut encoded)?;
@@ -327,7 +339,7 @@ async fn session(api: &Api, id: &str, mut audio: Audio, hotkey: bool) -> Result<
         }
     });
     eprintln!(
-        "m: mute/unmute | v 0..150: playback volume | q: quit | muted={}",
+        "m: mute/unmute | n: RNNoise | v 0..150: playback volume | q: quit | muted={}",
         controls.muted()
     );
     let interrupt = tokio::signal::ctrl_c();
@@ -349,6 +361,10 @@ async fn session(api: &Api, id: &str, mut audio: Audio, hotkey: bool) -> Result<
             result = &mut run => return result,
             Some(key) = input.recv() => match key.trim() {
                 "q" => return Ok(()),
+                "n" => {
+                    controls.set_denoise(!controls.denoise());
+                    eprintln!("RNNoise={}",controls.denoise());
+                }
                 "m" => eprintln!("muted={}",controls.toggle()),
                 cmd => match cmd.strip_prefix("v ").and_then(|s|s.trim().parse::<u8>().ok()) {
                     Some(v @ 0..=150) => { controls.set_volume(v); eprintln!("volume={v}%"); }
@@ -390,7 +406,7 @@ async fn main() -> Result<()> {
 static CONSOLE_READER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 async fn execute(command: cli::Command) -> Result<()> {
-    let (user, code, devices, muted, hotkey, files) = match command {
+    let (user, code, devices, muted, hotkey, denoise, files) = match command {
         cli::Command::Version => {
             println!("Puff v{}", env!("CARGO_PKG_VERSION"));
             return Ok(());
@@ -407,8 +423,9 @@ async fn execute(command: cli::Command) -> Result<()> {
             devices,
             muted,
             hotkey,
+            denoise,
             files,
-        } => (user, code, devices, muted, hotkey, files),
+        } => (user, code, devices, muted, hotkey, denoise, files),
     };
     #[cfg(windows)]
     let _registration = if hotkey {
@@ -427,6 +444,7 @@ async fn execute(command: cli::Command) -> Result<()> {
     let result = async {
         let id = api.join(&code).await?;
         let audio = Audio::open(files, muted, devices)?;
+        audio.controls().set_denoise(denoise);
         session(&api, &id, audio, hotkey).await
     }
     .await;

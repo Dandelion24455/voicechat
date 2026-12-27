@@ -1736,9 +1736,10 @@ dependencies = [
 
 [[package]]
 name = "puff-native"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
+ "cc",
  "cpal",
  "futures-util",
  "opus",

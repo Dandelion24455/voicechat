@@ -52,7 +52,7 @@ pub enum Request {
     },
     List,
     Check(Devices),
-    Enter(Destination, Devices, bool, u8, oneshot::Receiver<()>),
+    Enter(Destination, Devices, bool, bool, u8, oneshot::Receiver<()>),
     Logout,
     Exit,
 }
@@ -63,6 +63,7 @@ pub enum Event {
     Progress(Room, Controls),
     Ready,
     DeviceState(bool),
+    DenoiseFailed,
     Retry,
     Members(Vec<String>),
     Talking(String),
@@ -87,6 +88,9 @@ impl Sink {
     }
 }
 impl Monitor for Sink {
+    fn denoise_failed(&self) {
+        self.emit(Event::DenoiseFailed)
+    }
     fn device_state(&self, recovering: bool) {
         self.emit(Event::DeviceState(recovering))
     }
@@ -298,7 +302,7 @@ impl Client {
                 let rows: Vec<Room> = serde_json::from_value(self.request("rooms", None).await?)?;
                 ui.emit(Event::Rooms(rows.into_iter().filter(Room::valid).collect()));
             }
-            Request::Enter(to, devices, muted, volume, mut stop) => {
+            Request::Enter(to, devices, muted, denoise, volume, mut stop) => {
                 let run = async {
                     let room = self.join(to).await?;
                     let mut renewed = None;
@@ -306,6 +310,7 @@ impl Client {
                         Audio::open(None, muted, devices).context(crate::AudioFailure)?;
                     let controls = audio.controls();
                     controls.set_volume(volume);
+                    controls.set_denoise(denoise);
                     ui.emit(Event::Progress(room.clone(), controls.clone()));
                     loop {
                         match supervise(self.api.as_ref().unwrap(), &room.id, &mut audio, ui).await

@@ -42,6 +42,10 @@ fn desktop_lifecycle() -> Result<()> {
     assert!(app.revealed);
     app.action(SETTINGS);
     assert!(!app.revealed);
+    assert!(!app.prefs.denoise);
+    assert_eq!(app.scene().hit(355, 317), Some(DENOISE));
+    app.action(DENOISE);
+    assert!(Settings::load().denoise);
     app.action(START);
     assert!(store::startup());
     app.action(START);
@@ -57,12 +61,16 @@ fn desktop_lifecycle() -> Result<()> {
     app.event(Event::Logged("Alice".into(), true, true));
     assert!(matches!(tasks.try_recv(), Ok(Request::List)));
     app.event(Event::Rooms(vec![room.clone()]));
-    let Request::Enter(Destination::Known(id), _, muted, _, mut stop) = tasks.try_recv()? else {
+    let Request::Enter(Destination::Known(id), _, muted, denoise, _, mut stop) =
+        tasks.try_recv()?
+    else {
         panic!("expected autojoin")
     };
     assert_eq!(id, room.id);
     assert!(muted);
     let ctrl = Controls::new(muted);
+    assert!(denoise);
+    ctrl.set_denoise(denoise);
     app.event(Event::Progress(room, ctrl.clone()));
     app.event(Event::Ready);
     app.event(Event::Members(vec!["Alice".into(), "Bob".into()]));
@@ -74,6 +82,15 @@ fn desktop_lifecycle() -> Result<()> {
     assert!(!ctrl.muted());
     app.event(Event::Level(-19));
     render(&app.scene(), "call")?;
+    assert_eq!(app.scene().hit(320, 157), Some(DENOISE));
+    app.action(DENOISE);
+    assert!(!ctrl.denoise() && !Settings::load().denoise);
+    app.action(DENOISE);
+    assert!(ctrl.denoise());
+    ctrl.set_denoise(false);
+    app.event(Event::DenoiseFailed);
+    assert!(!app.prefs.denoise && !ctrl.muted());
+    assert_eq!(app.notice, DENOISE_ERROR);
     app.action(HIDE);
     app.draw();
     assert!(!app.worker.visible.load(Ordering::Relaxed));

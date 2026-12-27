@@ -1,6 +1,20 @@
 use std::{env, fs, path::PathBuf, process::Command};
 
 fn main() {
+    println!("cargo:rerun-if-changed=vendor/rnnoise");
+    let mut c = cc::Build::new();
+    c.include("vendor/rnnoise/include")
+        .define("_USE_MATH_DEFINES", None)
+        .warnings(false);
+    if c.get_compiler().is_like_msvc() {
+        c.flag("/std:c11");
+    }
+    for src in [
+        "denoise", "rnn", "rnn_data", "pitch", "kiss_fft", "celt_lpc",
+    ] {
+        c.file(format!("vendor/rnnoise/src/{src}.c"));
+    }
+    c.compile("puff_rnnoise");
     println!("cargo:rerun-if-changed=Cargo.toml");
     println!("cargo:rerun-if-changed=build.rs");
     if env::var("TARGET").unwrap() != "x86_64-pc-windows-msvc" {
