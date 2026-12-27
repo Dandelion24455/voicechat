@@ -73,11 +73,22 @@ fn render<T: SizedSample + FromSample<f32>>(
     channels: usize,
     rate: &mut Converter,
     volume: u8,
+    mut reference: Option<&mut Samples>,
 ) {
     let gain = volume as f32 / 100.;
     for frame in output.chunks_exact_mut(channels) {
         let value = rate
-            .next(|| Some(peers.values_mut().filter_map(|q| q.pop_front()).sum()))
+            .next(|| {
+                let mix: f32 = peers.values_mut().filter_map(|q| q.pop_front()).sum();
+                // Tap one sample per consumed 48 kHz input, before device resampling.
+                if let Some(q) = reference.as_deref_mut() {
+                    if q.len() == 2 * FRAME {
+                        q.pop_front();
+                    }
+                    q.push_back((mix * gain).clamp(-1., 1.));
+                }
+                Some(mix)
+            })
             .unwrap();
         frame.fill(T::from_sample((value * gain).clamp(-1., 1.)));
     }
@@ -197,6 +208,7 @@ struct Capture {
 #[derive(Clone)]
 pub struct Controls {
     capture: Arc<Mutex<Capture>>,
+    reference: Option<Arc<Mutex<Samples>>>,
     recovering: Arc<std::sync::atomic::AtomicBool>,
     volume: Arc<AtomicU8>,
     mixer: Arc<Mutex<Mixer>>,
@@ -206,6 +218,7 @@ impl Controls {
     pub(crate) fn new(muted: bool) -> Self {
         Self {
             recovering: Default::default(),
+            reference: None,
             capture: Arc::new(Mutex::new(Capture {
                 queue: Samples::with_capacity(LIMIT),
                 muted,
@@ -217,7 +230,13 @@ impl Controls {
         }
     }
 
+    fn clear_reference(&self) {
+        if let Some(q) = &self.reference {
+            q.lock().unwrap().clear();
+        }
+    }
     fn disconnect(&self) {
+        self.clear_reference();
         let mut c = self.capture.lock().unwrap();
         c.muted = true;
         c.queue.clear();
@@ -240,6 +259,7 @@ impl Controls {
     }
 
     pub fn toggle(&self) -> bool {
+        self.clear_reference();
         let mut c = self.capture.lock().unwrap();
         c.queue.clear();
         c.epoch += 1;
@@ -317,6 +337,7 @@ fn output_stream<T: SizedSample + FromSample<f32>>(
     config: &StreamConfig,
     mixer: Arc<Mutex<Mixer>>,
     volume: Arc<AtomicU8>,
+    reference: Option<Arc<Mutex<Samples>>>,
     pulse: Arc<Pulse>,
 ) -> Result<Stream> {
     let error = pulse.clone();
@@ -327,12 +348,14 @@ fn output_stream<T: SizedSample + FromSample<f32>>(
         move |data: &mut [T], _| {
             pulse.mark(Pulse::OUTPUT);
             if let Ok(mut peers) = mixer.try_lock() {
+                let mut tap = reference.as_ref().and_then(|q| q.try_lock().ok());
                 render(
                     &mut peers,
                     data,
                     channels,
                     &mut rate,
                     volume.load(Ordering::Relaxed),
+                    tap.as_deref_mut(),
                 );
             } else {
                 data.fill(T::EQUILIBRIUM);
@@ -550,24 +573,54 @@ fn open_streams(
         _ => anyhow::bail!("unsupported input format"),
     }?;
     let output = match oc.sample_format() {
-        SampleFormat::F32 => {
-            output_stream::<f32>(&speaker, &oc.config(), mixer, controls.volume, pulse)
-        }
-        SampleFormat::I16 => {
-            output_stream::<i16>(&speaker, &oc.config(), mixer, controls.volume, pulse)
-        }
-        SampleFormat::U16 => {
-            output_stream::<u16>(&speaker, &oc.config(), mixer, controls.volume, pulse)
-        }
-        SampleFormat::U8 => {
-            output_stream::<u8>(&speaker, &oc.config(), mixer, controls.volume, pulse)
-        }
-        SampleFormat::I32 => {
-            output_stream::<i32>(&speaker, &oc.config(), mixer, controls.volume, pulse)
-        }
-        SampleFormat::I64 => {
-            output_stream::<i64>(&speaker, &oc.config(), mixer, controls.volume, pulse)
-        }
+        SampleFormat::F32 => output_stream::<f32>(
+            &speaker,
+            &oc.config(),
+            mixer,
+            controls.volume,
+            controls.reference,
+            pulse,
+        ),
+        SampleFormat::I16 => output_stream::<i16>(
+            &speaker,
+            &oc.config(),
+            mixer,
+            controls.volume,
+            controls.reference,
+            pulse,
+        ),
+        SampleFormat::U16 => output_stream::<u16>(
+            &speaker,
+            &oc.config(),
+            mixer,
+            controls.volume,
+            controls.reference,
+            pulse,
+        ),
+        SampleFormat::U8 => output_stream::<u8>(
+            &speaker,
+            &oc.config(),
+            mixer,
+            controls.volume,
+            controls.reference,
+            pulse,
+        ),
+        SampleFormat::I32 => output_stream::<i32>(
+            &speaker,
+            &oc.config(),
+            mixer,
+            controls.volume,
+            controls.reference,
+            pulse,
+        ),
+        SampleFormat::I64 => output_stream::<i64>(
+            &speaker,
+            &oc.config(),
+            mixer,
+            controls.volume,
+            controls.reference,
+            pulse,
+        ),
         _ => anyhow::bail!("unsupported output format"),
     }?;
     output.play()?;
@@ -585,17 +638,30 @@ pub struct Audio {
     mixer: Arc<Mutex<Mixer>>,
     devices: Option<DeviceThread>,
     probe: Option<Probe>,
+    echo: Option<crate::denoise::echo::Echo>,
 }
 
 impl Audio {
-    pub fn open(files: Option<(String, String)>, muted: bool, devices: Devices) -> Result<Self> {
-        let controls = Controls::new(muted);
+    pub fn open(
+        files: Option<(String, String)>,
+        muted: bool,
+        devices: Devices,
+        aec: bool,
+    ) -> Result<Self> {
+        let mut controls = Controls::new(muted);
+        let echo = if aec {
+            controls.reference = Some(Arc::new(Mutex::new(Samples::with_capacity(2 * FRAME))));
+            Some(crate::denoise::echo::Echo::new().context("AEC initialization failed")?)
+        } else {
+            None
+        };
         let mixer = controls.mixer.clone();
         let mut result = Self {
             controls: controls.clone(),
             mixer: mixer.clone(),
             devices: None,
             probe: None,
+            echo,
         };
         if let Some((input, output)) = files {
             let raw = std::fs::read(input)?;
@@ -619,7 +685,7 @@ impl Audio {
     }
 
     pub async fn check(devices: Devices) -> Result<()> {
-        let mut audio = Self::open(None, false, devices)?;
+        let mut audio = Self::open(None, false, devices, false)?;
         eprintln!("Local only. Listen for two quiet tones, then speak into the microphone.");
         let mut timer = tokio::time::interval(std::time::Duration::from_millis(20));
         timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -682,6 +748,7 @@ impl Audio {
     }
 
     pub fn reset(&self) {
+        self.controls.clear_reference();
         let mut c = self.controls.capture.lock().unwrap();
         c.queue.clear();
         c.epoch += 1;
@@ -697,6 +764,16 @@ impl Audio {
             (c.epoch, c.muted || self.recovering(), c.denoise)
         };
         let mut pcm = self.frame()?;
+        if !muted && let (Some(echo), Some(queue)) = (&mut self.echo, &self.controls.reference) {
+            let mut reference = [0.; FRAME];
+            {
+                let mut q = queue.lock().unwrap();
+                for v in &mut reference {
+                    *v = q.pop_front().unwrap_or_default();
+                }
+            }
+            echo.apply(&mut pcm, &reference, epoch);
+        }
         // No capture lock during inference. Discard a frame racing mute or recovery.
         let ok = filter.process(&mut pcm, epoch, muted, enabled);
         let mut c = self.controls.capture.lock().unwrap();
@@ -727,6 +804,7 @@ impl Audio {
                 1,
                 &mut Converter::new(48000, 48000),
                 self.controls.volume.load(Ordering::Relaxed),
+                None,
             );
             let mut bytes = [0; FRAME * 2];
             for (b, sample) in bytes.as_chunks_mut::<2>().0.iter_mut().zip(buf.iter()) {
@@ -772,6 +850,7 @@ mod tests {
             mixer: controls.mixer.clone(),
             devices: None,
             probe: None,
+            echo: None,
         };
         let mut filter = crate::denoise::SendFilter::default();
         let feed = || {
@@ -876,6 +955,23 @@ mod tests {
         assert!(!c.toggle());
     }
     #[test]
+    fn playback_reference_is_post_volume_mono_and_bounded() {
+        let mut m = Mixer::from([("p".into(), Samples::from(vec![0.5; 3 * FRAME]))]);
+        let mut r = Samples::with_capacity(2 * FRAME);
+        let mut out = vec![0_f32; 3 * FRAME * 2];
+        render(
+            &mut m,
+            &mut out,
+            2,
+            &mut Converter::new(48000, 48000),
+            50,
+            Some(&mut r),
+        );
+        assert_eq!(r.len(), 2 * FRAME);
+        assert!(r.iter().chain(out.iter()).all(|x| *x == 0.25));
+    }
+
+    #[test]
     fn bound_latency_and_mix() {
         let mut peers = Mixer::new();
         let q = peers.entry("a".into()).or_default();
@@ -892,6 +988,7 @@ mod tests {
             2,
             &mut Converter::new(48000, 48000),
             100,
+            None,
         );
         assert_eq!(out, [1., 1., 0.6, 0.6]);
     }
@@ -937,6 +1034,7 @@ mod tests {
             2,
             &mut Converter::new(48000, 48000),
             c.volume.load(Ordering::Relaxed),
+            None,
         );
         assert_eq!(out, [8192, 8192]);
     }

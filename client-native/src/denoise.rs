@@ -1,4 +1,6 @@
 //! Local, send-only RNNoise stage. Never called on the device callback thread.
+mod dynamics;
+pub mod echo;
 use crate::audio::FRAME;
 use std::{ffi::c_void, ptr::NonNull, sync::OnceLock};
 
@@ -13,7 +15,7 @@ unsafe extern "C" {
     fn rnnoise_destroy(state: *mut c_void);
 }
 
-struct Model(NonNull<c_void>);
+struct Model(NonNull<c_void>, dynamics::Dynamics);
 
 impl Model {
     fn new() -> Option<Self> {
@@ -25,7 +27,8 @@ impl Model {
             return None;
         }
         // SAFETY: null selects the built-in model. Each stream owns exactly one state.
-        NonNull::new(unsafe { rnnoise_create(std::ptr::null_mut()) }).map(Self)
+        NonNull::new(unsafe { rnnoise_create(std::ptr::null_mut()) })
+            .map(|ptr| Self(ptr, Default::default()))
     }
 
     fn block(&mut self, pcm: &mut [f32; BLOCK]) {
@@ -39,16 +42,15 @@ impl Model {
         }
         let data = pcm.as_mut_ptr();
         // SAFETY: the array has exactly the verified frame length and exclusive access.
-        unsafe {
-            rnnoise_process_frame(self.0.as_ptr(), data, data);
-        }
-        for x in pcm {
+        let probability = unsafe { rnnoise_process_frame(self.0.as_ptr(), data, data) };
+        for x in pcm.iter_mut() {
             *x = if x.is_finite() {
                 (*x / 32768.).clamp(-1., 1.)
             } else {
                 0.
             };
         }
+        self.1.apply(pcm, probability);
     }
 }
 impl Drop for Model {

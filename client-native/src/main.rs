@@ -406,7 +406,7 @@ async fn main() -> Result<()> {
 static CONSOLE_READER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 async fn execute(command: cli::Command) -> Result<()> {
-    let (user, code, devices, muted, hotkey, denoise, files) = match command {
+    let (user, code, devices, muted, hotkey, denoise, aec, files) = match command {
         cli::Command::Version => {
             println!("Puff v{}", env!("CARGO_PKG_VERSION"));
             return Ok(());
@@ -424,8 +424,9 @@ async fn execute(command: cli::Command) -> Result<()> {
             muted,
             hotkey,
             denoise,
+            aec,
             files,
-        } => (user, code, devices, muted, hotkey, denoise, files),
+        } => (user, code, devices, muted, hotkey, denoise, aec, files),
     };
     #[cfg(windows)]
     let _registration = if hotkey {
@@ -443,7 +444,7 @@ async fn execute(command: cli::Command) -> Result<()> {
     drop(password);
     let result = async {
         let id = api.join(&code).await?;
-        let audio = Audio::open(files, muted, devices)?;
+        let audio = Audio::open(files, muted, devices, aec)?;
         audio.controls().set_denoise(denoise);
         session(&api, &id, audio, hotkey).await
     }

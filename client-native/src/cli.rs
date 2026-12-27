@@ -9,10 +9,10 @@ Puff native voice
   puff --version             Show client version
   puff --devices
   puff --check-audio [--input N] [--output N]
-  puff USER CODE [--muted] [--no-rnnoise] [--input N] [--output N] [--hotkey]
+  puff USER CODE [--muted] [--no-rnnoise] [--aec] [--input N] [--output N] [--hotkey]
   puff USER CODE [--muted] [--rnnoise] --probe send.s16le receive.s16le
 
-RNNoise defaults on for live calls, off for file probes.
+Speech enhancement defaults on for calls, off for file probes. Use --aec for speakers.
 Use --devices to find device numbers. Defaults to the system microphone
 and speakers. --check-audio plays a short tone and measures mic levels locally.
 Calls default to https://dandelions.fun and open the microphone on join.
@@ -37,6 +37,7 @@ pub enum Command {
         muted: bool,
         hotkey: bool,
         denoise: bool,
+        aec: bool,
         files: Option<(String, String)>,
     },
 }
@@ -47,6 +48,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command> {
     let mut devices = Devices::default();
     let mut files = None;
     let mut denoise = None;
+    let mut aec = false;
     let (mut muted, mut hotkey, mut check, mut list) = (false, false, false, false);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -56,6 +58,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command> {
                 ensure!(denoise.is_none(), "choose only one RNNoise mode");
                 denoise = Some(arg == "--rnnoise");
             }
+            "--aec" => aec = true,
             "--muted" => muted = true,
             "--hotkey" => hotkey = true,
             "--devices" => list = true,
@@ -90,6 +93,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command> {
         ensure!(
             check != list
                 && positional.is_empty()
+                && !aec
                 && denoise.is_none()
                 && !muted
                 && !hotkey
@@ -108,11 +112,12 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command> {
         "--hotkey is only available on Windows"
     );
     ensure!(
-        files.is_none() || !selected,
+        files.is_none() || (!selected && !aec),
         "--probe does not use audio devices"
     );
     if positional.is_empty()
         && !selected
+        && !aec
         && denoise.is_none()
         && !muted
         && !hotkey
@@ -134,6 +139,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command> {
         devices,
         muted,
         hotkey,
+        aec,
         denoise: denoise.unwrap_or(files.is_none()),
         files,
     })
@@ -193,6 +199,11 @@ mod tests {
     }
     #[test]
     fn reject_ambiguous_modes() {
+        assert!(matches!(
+            cmd("a ab23 --aec"),
+            Ok(Command::Join { aec: true, .. })
+        ));
+        assert!(cmd("a ab23 --probe in out --aec").is_err());
         for line in [
             "alice ab23 --input 0",
             "alice ab23 --output 2 --output 3",

@@ -43,11 +43,15 @@ fn desktop_lifecycle() -> Result<()> {
     app.action(SETTINGS);
     assert!(!app.revealed);
     assert!(app.prefs.denoise);
-    assert_eq!(app.scene().hit(355, 317), Some(DENOISE));
+    assert_eq!(app.scene().hit(355, 305), Some(DENOISE));
     app.action(DENOISE);
     assert!(!Settings::load().denoise);
     app.action(DENOISE);
     assert!(Settings::load().denoise);
+    assert!(!app.prefs.aec);
+    assert_eq!(app.scene().hit(355, 336), Some(AEC));
+    app.action(AEC);
+    assert!(Settings::load().aec);
     app.action(START);
     assert!(store::startup());
     app.action(START);
@@ -63,7 +67,7 @@ fn desktop_lifecycle() -> Result<()> {
     app.event(Event::Logged("Alice".into(), true, true));
     assert!(matches!(tasks.try_recv(), Ok(Request::List)));
     app.event(Event::Rooms(vec![room.clone()]));
-    let Request::Enter(Destination::Known(id), _, muted, denoise, _, mut stop) =
+    let Request::Enter(Destination::Known(id), _, muted, denoise, aec, _, mut stop) =
         tasks.try_recv()?
     else {
         panic!("expected autojoin")
@@ -71,7 +75,7 @@ fn desktop_lifecycle() -> Result<()> {
     assert_eq!(id, room.id);
     assert!(muted);
     let ctrl = Controls::new(muted);
-    assert!(denoise);
+    assert!(denoise && aec);
     ctrl.set_denoise(denoise);
     app.event(Event::Progress(room, ctrl.clone()));
     app.event(Event::Ready);

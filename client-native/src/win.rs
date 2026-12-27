@@ -159,8 +159,11 @@ pub fn prompt() -> Result<crate::cli::Command> {
         let user = read("用户名 > ")?;
         let code = read("四位邀请码 > ")?;
         let mut args = vec![user, code, String::from("--muted")];
-        if read("启用 RNNoise 降噪？[Y/n] > ")?.eq_ignore_ascii_case("n") {
+        if read("启用智能语音增强？[Y/n] > ")?.eq_ignore_ascii_case("n") {
             args.push(String::from("--no-rnnoise"));
+        }
+        if read("启用外放回声消除？[y/N] > ")?.eq_ignore_ascii_case("y") {
+            args.push("--aec".into());
         }
         if read("启用全局静音键 Ctrl+Alt+M？[y/N] > ")?.eq_ignore_ascii_case("y") {
             args.push(String::from("--hotkey"));

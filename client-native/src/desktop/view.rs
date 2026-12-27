@@ -2,14 +2,14 @@ use super::{paint::*, theme::*, *};
 
 impl Scene {
     fn toggle(&mut self, y: i32, id: i32, label: &str, on: bool) {
-        self.label([30, y, 250, 36], label, 14, INK);
-        self.shape([341, y + 8, 33, 20], 10, if on { ACCENT } else { FIELD });
+        self.label([30, y, 250, 32], label, 14, INK);
+        self.shape([341, y + 6, 33, 20], 10, if on { ACCENT } else { FIELD });
         self.shape(
-            [if on { 356 } else { 343 }, y + 10, 16, 16],
+            [if on { 356 } else { 343 }, y + 8, 16, 16],
             8,
             if on { BG } else { SECONDARY },
         );
-        self.hits.push(([30, y, 344, 36], id));
+        self.hits.push(([30, y, 344, 32], id));
     }
     fn divider(&mut self, y: i32) {
         self.shape([30, y, 344, 1], 0, LINE)
@@ -166,9 +166,9 @@ impl App {
             [287, 143, 94, 32],
             DENOISE,
             if enabled {
-                "降噪已开"
+                "增强已开"
             } else {
-                "降噪已关"
+                "增强已关"
             },
             if enabled { ACCENT } else { SECONDARY },
         );
@@ -252,10 +252,11 @@ impl App {
         s.link([324, 63, 56, 35], BACK, "完成", ACCENT);
         s.label([30, 109, 310, 23], "麦克风", 13, INK);
         s.label([30, 178, 310, 23], "耳机与扬声器", 13, INK);
-        s.button([30, 254, 344, 36], CHECK, "耳麦自检", FIELD);
-        s.divider(298);
+        s.button([30, 247, 344, 34], CHECK, "耳麦自检", FIELD);
+        s.divider(288);
         for (i, (id, label, on)) in [
-            (DENOISE, "RNNoise 降噪", self.prefs.denoise),
+            (DENOISE, "智能语音增强", self.prefs.denoise),
+            (AEC, "外放回声消除", self.prefs.aec),
             (START, "开机启动到托盘", self.starting),
             (AUTOJOIN, "自动加入上次房间（静音）", self.prefs.autojoin),
             (MUTED, "手动入房静音", self.prefs.muted),
@@ -264,10 +265,10 @@ impl App {
         .into_iter()
         .enumerate()
         {
-            let y = 299 + 36 * i as i32;
+            let y = 289 + 32 * i as i32;
             s.toggle(y, id, label, on);
-            s.divider(y + 35)
+            s.divider(y + 31)
         }
-        s.label([224, 443, 112, 36], "Ctrl + Alt + M", 13, SECONDARY);
+        s.label([224, 449, 112, 32], "Ctrl + Alt + M", 13, SECONDARY);
     }
 }

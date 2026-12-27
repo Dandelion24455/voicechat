@@ -1,6 +1,20 @@
 use std::{env, fs, path::PathBuf, process::Command};
 
 fn main() {
+    println!("cargo:rerun-if-changed=vendor/speexdsp");
+    let mut echo = cc::Build::new();
+    echo.include("vendor/speexdsp/include")
+        .define("FLOATING_POINT", None)
+        .define("USE_SMALLFT", None)
+        .define("EXPORT", Some(""))
+        .warnings(false);
+    if echo.get_compiler().is_like_msvc() {
+        echo.flag("/std:c11");
+    }
+    for name in ["mdf", "smallft", "fftwrap"] {
+        echo.file(format!("vendor/speexdsp/src/{name}.c"));
+    }
+    echo.compile("puff_echo");
     println!("cargo:rerun-if-changed=vendor/rnnoise");
     let mut c = cc::Build::new();
     c.include("vendor/rnnoise/include")

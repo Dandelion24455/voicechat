@@ -47,6 +47,7 @@ const REVEAL: i32 = 24;
 const NEW_ROOM: i32 = 25;
 const DENOISE_ERROR: &str = "RNNoise 不可用，已切回原声";
 const DENOISE: i32 = 26;
+const AEC: i32 = 29;
 const ROOM_BASE: i32 = 100;
 
 struct App {
@@ -296,6 +297,7 @@ impl App {
                 devices,
                 automatic || self.prefs.muted,
                 self.prefs.denoise,
+                self.prefs.aec,
                 self.prefs.volume,
                 rx,
             ),
@@ -474,6 +476,7 @@ impl App {
                             self.notice = "自动入房需要先开启自动登录"
                         }
                     }
+                    AEC => self.prefs.aec = !self.prefs.aec,
                     MUTED => self.prefs.muted = !self.prefs.muted,
                     HOTKEY => self.prefs.hotkey = !self.prefs.hotkey,
                     CHECK => {

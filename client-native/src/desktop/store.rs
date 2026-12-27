@@ -32,6 +32,7 @@ pub struct Settings {
     // preference once on upgrade and honor every subsequent choice.
     #[serde(rename = "rnnoise_enabled")]
     pub denoise: bool,
+    pub aec: bool,
     pub hotkey: bool,
     pub volume: u8,
     pub input: String,
@@ -46,6 +47,7 @@ impl Default for Settings {
             autojoin: false,
             muted: true,
             denoise: true,
+            aec: false,
             hotkey: true,
             volume: 100,
             input: String::new(),

@@ -52,7 +52,15 @@ pub enum Request {
     },
     List,
     Check(Devices),
-    Enter(Destination, Devices, bool, bool, u8, oneshot::Receiver<()>),
+    Enter(
+        Destination,
+        Devices,
+        bool,
+        bool,
+        bool,
+        u8,
+        oneshot::Receiver<()>,
+    ),
     Logout,
     Exit,
 }
@@ -302,12 +310,12 @@ impl Client {
                 let rows: Vec<Room> = serde_json::from_value(self.request("rooms", None).await?)?;
                 ui.emit(Event::Rooms(rows.into_iter().filter(Room::valid).collect()));
             }
-            Request::Enter(to, devices, muted, denoise, volume, mut stop) => {
+            Request::Enter(to, devices, muted, denoise, aec, volume, mut stop) => {
                 let run = async {
                     let room = self.join(to).await?;
                     let mut renewed = None;
                     let mut audio =
-                        Audio::open(None, muted, devices).context(crate::AudioFailure)?;
+                        Audio::open(None, muted, devices, aec).context(crate::AudioFailure)?;
                     let controls = audio.controls();
                     controls.set_volume(volume);
                     controls.set_denoise(denoise);
