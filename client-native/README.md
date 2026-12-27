@@ -6,7 +6,7 @@
 
 ## Windows x64
 
-v0.7.0 实时通话默认开启本地智能语音增强（RNNoise、人声检测、柔和衰减、自动增益和限幅），设置或通话中可关闭。命令行入房可加 `--no-rnnoise`，通话中输入 `n` 切换。可在设置中独立选择外放回声消除，或使用命令行 `--aec`。
+v0.8.0 增加接收端积压控制，见 [弱网回放测试](BENCHMARK.md)。实时通话默认开启本地智能语音增强（RNNoise、人声检测、柔和衰减、自动增益和限幅），设置或通话中可关闭。命令行入房可加 `--no-rnnoise`，通话中输入 `n` 切换。可在设置中独立选择外放回声消除，或使用命令行 `--aec`。
 
 见 [Windows 使用和验证说明](WINDOWS.md)。双击 puff.exe 打开窗口，--tray 启动到托盘，--cli 使用原交互菜单。自动入房始终静音。直接在命令行传入用户和邀请码时保留原有的开麦默认值。
 
@@ -21,7 +21,7 @@ Windows 原生编译可使用安装了 Visual Studio C++ 桌面工具、Windows 
 两项独立的 Windows 集成测试需要可交互的桌面、本机回环网络和测试凭据存储。测试使用专用凭据名、临时注册表项和模拟 HTTP 响应，不写入实际的开机启动项。请在普通 Windows 用户环境运行。
 
 ```powershell
-cargo test --release --locked --target x86_64-pc-windows-msvc -- --ignored --test-threads=1
+cargo test --release --locked --target x86_64-pc-windows-msvc desktop:: -- --ignored --test-threads=1
 ```
 
 ## 通用命令行

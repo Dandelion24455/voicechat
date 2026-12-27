@@ -336,6 +336,81 @@ mod tests {
     }
 
     #[test]
+    fn playout_under_stalls_and_loss() {
+        // 20 s of alternating tones and pauses. Virtual clock, no hardware,
+        // network, accounts or scheduler timing. Feed both queues identical PCM.
+        let mut enc = crate::voice_encoder().unwrap();
+        let packets: Vec<_> = (0..1000)
+            .map(|i| {
+                let mut pcm = [0.; FRAME];
+                if i % 100 < 50 {
+                    for (j, x) in pcm.iter_mut().enumerate() {
+                        *x = 0.15 * (std::f32::consts::TAU * j as f32 / 120.).sin();
+                    }
+                }
+                let mut packet = [0; 1500];
+                let n = enc.encode_float(&pcm, &mut packet).unwrap();
+                packet[..n].to_vec()
+            })
+            .collect();
+
+        for (stall, loss, period) in [
+            (0, 0, 1000),
+            (3, 0, 1000),
+            (0, 1, 1000),
+            (0, 2, 1000),
+            (0, 3, 1000),
+            (0, 5, 1000),
+            (3, 0, 150),
+        ] {
+            let mut peer = Peer {
+                ssrc: 1.into(),
+                mid: "0".into(),
+                previous: None,
+                decoder: Decoder::new(48000, Channels::Mono).unwrap(),
+            };
+            let mut lab = crate::audio::PlaybackLab::new();
+            let mut next = 0;
+            let mut concealed = 0;
+            for i in 0..packets.len() {
+                // Pause delivery, then release in order. Independently,
+                // drop a fixed burst every second, starting 400 ms into it.
+                if !(50..50 + stall).contains(&(i % period)) {
+                    while next <= i {
+                        let seq = next as u64;
+                        if !(20..20 + loss).contains(&(next % 50)) {
+                            concealed += peer
+                                .decode(seq, seq * FRAME as u64, &packets[next], |pcm| {
+                                    lab.receive(pcm)
+                                })
+                                .unwrap();
+                        }
+                        next += 1;
+                    }
+                }
+                lab.tick();
+                lab.tick();
+            }
+            let (before, after, trim, overflow) = lab.stats();
+            eprintln!(
+                "stall={}ms period={period} loss={loss}/50 concealed={concealed} empty_ms={:?} end_ms={before}->{after} trim_ms={trim} overflow_ms={overflow}",
+                stall * 20,
+                lab.empty.map(|n| n / 48)
+            );
+            assert_eq!(lab.empty[0], lab.empty[1]);
+            assert_eq!(overflow, 0);
+            assert_eq!(concealed, if loss <= 3 { loss as u64 * 20 } else { 0 });
+            if period == 150 {
+                assert_eq!((before, after, trim), (60, 60, 0));
+            } else if stall > 0 {
+                assert_eq!((before, after, trim), (60, 10, 50));
+            } else {
+                assert_eq!((after, trim), (before, 0));
+            }
+        }
+    }
+
+    #[test]
     fn only_conceal_short_confirmed_gaps() {
         let mut peer = Peer {
             ssrc: 1.into(),

@@ -117,6 +117,7 @@ fn speech_comparison() {
         .unwrap()
         .0;
     eprintln!("decoded offset: {lag} samples");
+    assert!(lag <= 480 + 24, "more than 10.5 ms added by enhancement");
     for (i, j) in [(1, 2), (2, 3), (3, 6), (6, 9), (9, 12), (12, 15)] {
         let r = i * HZ..j * HZ;
         eprintln!(

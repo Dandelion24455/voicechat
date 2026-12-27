@@ -270,7 +270,8 @@ impl Call {
                         ping = Instant::now();
                     }
                     if let (Some(tx), Some(rx)) = (&self.tx, &self.rx) {
-                        eprintln!("frames_out={} frames_in={} concealed={} invalid={}", tx.sent, rx.received, rx.concealed, rx.invalid);
+                        let (depth, quiet, overflow) = audio.playback_stats();
+                        eprintln!("frames_out={} frames_in={} concealed={} invalid={} queue_max_ms={} quiet_trim_ms={} overflow_ms={}", tx.sent, rx.received, rx.concealed, rx.invalid, depth / 48, quiet / 48, overflow / 48);
                     }
                 }
             }

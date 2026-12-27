@@ -18,7 +18,9 @@ use str0m::media::Mid;
 pub const FRAME: usize = 960;
 const LIMIT: usize = 5 * FRAME;
 type Samples = VecDeque<f32>;
-type Mixer = HashMap<Mid, Samples>;
+mod playout;
+use playout::Track;
+type Mixer = HashMap<Mid, Track>;
 
 fn append(q: &mut Samples, samples: impl Iterator<Item = f32>) {
     for v in samples {
@@ -79,7 +81,7 @@ fn render<T: SizedSample + FromSample<f32>>(
     for frame in output.chunks_exact_mut(channels) {
         let value = rate
             .next(|| {
-                let mix: f32 = peers.values_mut().filter_map(|q| q.pop_front()).sum();
+                let mix: f32 = peers.values_mut().filter_map(|q| q.pcm.pop_front()).sum();
                 // Tap one sample per consumed 48 kHz input, before device resampling.
                 if let Some(q) = reference.as_deref_mut() {
                     if q.len() == 2 * FRAME {
@@ -287,7 +289,10 @@ impl Controls {
                 })
             })
             .collect();
-        self.mixer.lock().unwrap().insert("puffcue".into(), cue);
+        self.mixer
+            .lock()
+            .unwrap()
+            .insert("puffcue".into(), cue.into());
     }
 }
 
@@ -727,7 +732,12 @@ impl Audio {
             "no microphone callbacks, check device and microphone permissions"
         );
         ensure!(
-            audio.mixer.lock().unwrap().values().all(Samples::is_empty),
+            audio
+                .mixer
+                .lock()
+                .unwrap()
+                .values()
+                .all(|q| q.pcm.is_empty()),
             "playback queue not drained"
         );
         ensure!(
@@ -827,14 +837,80 @@ impl Audio {
 
     pub fn push(&self, mid: Mid, pcm: &[f32]) {
         let mut mixer = self.mixer.lock().unwrap();
-        let q = mixer
-            .entry(mid)
-            .or_insert_with(|| Samples::with_capacity(LIMIT));
-        append(q, pcm.iter().copied());
+        mixer.entry(mid).or_default().push(pcm);
+    }
+
+    // Current maximum across tracks, cumulative counters across active tracks.
+    pub fn playback_stats(&self) -> (usize, u64, u64) {
+        self.mixer
+            .lock()
+            .unwrap()
+            .values()
+            .fold((0, 0, 0), |(depth, quiet, overflow), q| {
+                (
+                    depth.max(q.pcm.len()),
+                    quiet + q.trimmed,
+                    overflow + q.overflow,
+                )
+            })
     }
 
     pub fn remove(&self, mid: Mid) {
         self.mixer.lock().unwrap().remove(&mid);
+    }
+}
+
+#[cfg(test)]
+pub(crate) struct PlaybackLab {
+    audio: Audio,
+    legacy: Samples,
+    rate: Converter,
+    pub empty: [usize; 2],
+}
+
+#[cfg(test)]
+impl PlaybackLab {
+    pub fn new() -> Self {
+        let controls = Controls::new(true);
+        Self {
+            audio: Audio {
+                mixer: controls.mixer.clone(),
+                controls,
+                devices: None,
+                probe: None,
+                echo: None,
+            },
+            legacy: Samples::with_capacity(LIMIT),
+            rate: Converter::new(48000, 48000),
+            empty: [0; 2],
+        }
+    }
+
+    pub fn receive(&mut self, pcm: &[f32]) {
+        self.audio.push("0".into(), pcm);
+        append(&mut self.legacy, pcm.iter().copied());
+    }
+
+    pub fn tick(&mut self) {
+        let mut out = [0f32; FRAME / 2];
+        let available = self.audio.playback_stats().0;
+        self.empty[0] += out.len().saturating_sub(self.legacy.len());
+        self.empty[1] += out.len().saturating_sub(available);
+        self.legacy.drain(..self.legacy.len().min(out.len()));
+        render(
+            &mut self.audio.mixer.lock().unwrap(),
+            &mut out,
+            1,
+            &mut self.rate,
+            100,
+            None,
+        );
+        assert!(out.iter().all(|x| x.is_finite()));
+    }
+
+    pub fn stats(&self) -> (usize, usize, u64, u64) {
+        let (depth, trim, overflow) = self.audio.playback_stats();
+        (self.legacy.len() / 48, depth / 48, trim / 48, overflow / 48)
     }
 }
 
@@ -956,7 +1032,7 @@ mod tests {
     }
     #[test]
     fn playback_reference_is_post_volume_mono_and_bounded() {
-        let mut m = Mixer::from([("p".into(), Samples::from(vec![0.5; 3 * FRAME]))]);
+        let mut m = Mixer::from([("p".into(), Samples::from(vec![0.5; 3 * FRAME]).into())]);
         let mut r = Samples::with_capacity(2 * FRAME);
         let mut out = vec![0_f32; 3 * FRAME * 2];
         render(
@@ -974,13 +1050,13 @@ mod tests {
     #[test]
     fn bound_latency_and_mix() {
         let mut peers = Mixer::new();
-        let q = peers.entry("a".into()).or_default();
+        let q = &mut peers.entry("a".into()).or_default().pcm;
         append(
             q,
             std::iter::once(-1.).chain(std::iter::repeat_n(0.6, LIMIT)),
         );
         assert_eq!(q.len(), LIMIT);
-        peers.insert("b".into(), Samples::from([0.7]));
+        peers.insert("b".into(), Samples::from([0.7]).into());
         let mut out = [0f32; 4];
         render(
             &mut peers,
@@ -1026,7 +1102,7 @@ mod tests {
         c.set_volume(50);
         assert!(!c.toggle());
         assert!(c.capture.lock().unwrap().queue.is_empty());
-        let mut peers = Mixer::from([("a".into(), Samples::from([0.5]))]);
+        let mut peers = Mixer::from([("a".into(), Samples::from([0.5]).into())]);
         let mut out = [0i16; 2];
         render(
             &mut peers,
@@ -1046,10 +1122,10 @@ mod tests {
         c.toggle_with_cue();
         assert!(!c.muted());
         assert!(c.capture.lock().unwrap().queue.is_empty());
-        let opening = c.mixer.lock().unwrap()[&Mid::from("puffcue")].clone();
+        let opening = c.mixer.lock().unwrap()[&Mid::from("puffcue")].pcm.clone();
         c.toggle_with_cue();
         assert!(c.muted());
-        assert_ne!(opening, c.mixer.lock().unwrap()[&Mid::from("puffcue")]);
+        assert_ne!(opening, c.mixer.lock().unwrap()[&Mid::from("puffcue")].pcm);
         assert!(opening.len() <= LIMIT);
     }
 }
