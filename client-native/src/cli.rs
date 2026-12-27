@@ -9,9 +9,10 @@ Puff native voice
   puff --version             Show client version
   puff --devices
   puff --check-audio [--input N] [--output N]
-  puff USER CODE [--muted] [--rnnoise] [--input N] [--output N] [--hotkey]
+  puff USER CODE [--muted] [--no-rnnoise] [--input N] [--output N] [--hotkey]
   puff USER CODE [--muted] [--rnnoise] --probe send.s16le receive.s16le
 
+RNNoise defaults on for live calls, off for file probes.
 Use --devices to find device numbers. Defaults to the system microphone
 and speakers. --check-audio plays a short tone and measures mic levels locally.
 Calls default to https://dandelions.fun and open the microphone on join.
@@ -45,13 +46,16 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command> {
     let mut positional = Vec::new();
     let mut devices = Devices::default();
     let mut files = None;
-    let mut denoise = false;
+    let mut denoise = None;
     let (mut muted, mut hotkey, mut check, mut list) = (false, false, false, false);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "-h" | "--help" => return Ok(Command::Help),
             "-V" | "--version" => return Ok(Command::Version),
-            "--rnnoise" => denoise = true,
+            "--rnnoise" | "--no-rnnoise" => {
+                ensure!(denoise.is_none(), "choose only one RNNoise mode");
+                denoise = Some(arg == "--rnnoise");
+            }
             "--muted" => muted = true,
             "--hotkey" => hotkey = true,
             "--devices" => list = true,
@@ -86,7 +90,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command> {
         ensure!(
             check != list
                 && positional.is_empty()
-                && !denoise
+                && denoise.is_none()
                 && !muted
                 && !hotkey
                 && files.is_none(),
@@ -107,7 +111,13 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command> {
         files.is_none() || !selected,
         "--probe does not use audio devices"
     );
-    if positional.is_empty() && !selected && !denoise && !muted && !hotkey && files.is_none() {
+    if positional.is_empty()
+        && !selected
+        && denoise.is_none()
+        && !muted
+        && !hotkey
+        && files.is_none()
+    {
         return Ok(Command::Help);
     }
     let [user, code]: [String; 2] = positional
@@ -124,7 +134,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command> {
         devices,
         muted,
         hotkey,
-        denoise,
+        denoise: denoise.unwrap_or(files.is_none()),
         files,
     })
 }
@@ -161,9 +171,18 @@ mod tests {
     }
 
     #[test]
-    fn denoise_is_opt_in_for_calls_and_probes() {
+    fn denoise_defaults_on_for_live_audio_only() {
         assert!(matches!(
             cmd("a ab23"),
+            Ok(Command::Join { denoise: true, .. })
+        ));
+        assert!(cmd("a ab23 --rnnoise --no-rnnoise").is_err());
+        assert!(matches!(
+            cmd("a ab23 --probe in out"),
+            Ok(Command::Join { denoise: false, .. })
+        ));
+        assert!(matches!(
+            cmd("a ab23 --no-rnnoise"),
             Ok(Command::Join { denoise: false, .. })
         ));
         assert!(matches!(

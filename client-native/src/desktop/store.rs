@@ -28,6 +28,9 @@ pub struct Settings {
     pub remember: bool,
     pub autojoin: bool,
     pub muted: bool,
+    // v0.6.0 persisted false even for untouched settings. Start the opt-out
+    // preference once on upgrade and honor every subsequent choice.
+    #[serde(rename = "rnnoise_enabled")]
     pub denoise: bool,
     pub hotkey: bool,
     pub volume: u8,
@@ -42,7 +45,7 @@ impl Default for Settings {
             remember: true,
             autojoin: false,
             muted: true,
-            denoise: false,
+            denoise: true,
             hotkey: true,
             volume: 100,
             input: String::new(),
@@ -174,4 +177,16 @@ fn history_is_scoped_and_automatic_join_is_opt_in() {
     assert!(s.automatic().is_none());
     s.account("beta");
     assert!(s.recent.is_empty());
+}
+
+#[test]
+fn upgrade_enables_noise_suppression_once() {
+    assert!(Settings::default().denoise);
+    let mut prefs: Settings =
+        serde_json::from_str(r#"{"denoise":false,"volume":67,"muted":true}"#).unwrap();
+    assert!(prefs.denoise && prefs.muted);
+    assert_eq!(prefs.volume, 67);
+    prefs.denoise = false;
+    let saved: Settings = serde_json::from_str(&serde_json::to_string(&prefs).unwrap()).unwrap();
+    assert!(!saved.denoise);
 }

@@ -42,8 +42,10 @@ fn desktop_lifecycle() -> Result<()> {
     assert!(app.revealed);
     app.action(SETTINGS);
     assert!(!app.revealed);
-    assert!(!app.prefs.denoise);
+    assert!(app.prefs.denoise);
     assert_eq!(app.scene().hit(355, 317), Some(DENOISE));
+    app.action(DENOISE);
+    assert!(!Settings::load().denoise);
     app.action(DENOISE);
     assert!(Settings::load().denoise);
     app.action(START);
