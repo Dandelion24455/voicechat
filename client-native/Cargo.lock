@@ -1736,7 +1736,7 @@ dependencies = [
 
 [[package]]
 name = "puff-native"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "anyhow",
  "cc",

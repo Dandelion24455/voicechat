@@ -48,6 +48,7 @@ const NEW_ROOM: i32 = 25;
 const DENOISE_ERROR: &str = "RNNoise 不可用，已切回原声";
 const DENOISE: i32 = 26;
 const AEC: i32 = 29;
+const FOCUS_ROOM_FIELD: i32 = 30;
 const ROOM_BASE: i32 = 100;
 
 struct App {
@@ -399,8 +400,10 @@ impl App {
                 REFRESH => self.submit(Request::List, "正在更新房间…"),
                 PREVIOUS => self.offset = self.offset.saturating_sub(4),
                 NEXT if self.offset + 4 < self.rooms.len() => self.offset += 4,
-                NEW_ROOM | BACK => {
-                    self.creating = id != BACK && !self.creating;
+                NEW_ROOM | BACK | FOCUS_ROOM_FIELD => {
+                    if id != FOCUS_ROOM_FIELD {
+                        self.creating = id != BACK && !self.creating;
+                    }
                     self.notice = "";
                     self.shell
                         .fields(&[if self.creating { EDIT_ROOM } else { EDIT_CODE }]);

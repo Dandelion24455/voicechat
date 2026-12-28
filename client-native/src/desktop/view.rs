@@ -26,6 +26,7 @@ impl Scene {
 impl App {
     pub(super) fn scene(&self) -> Scene {
         let mut s = Scene::default();
+        s.shape([0, 59, WIDTH, 1], 0, 0x59412e);
         s.brand([24, 10, 100, 40]);
         if matches!(self.page, Page::Login | Page::Lobby) {
             s.icon([282, 12, 34, 36], SETTINGS, "\u{e713}");
@@ -97,9 +98,12 @@ impl App {
         s.link([142, 397, 120, 36], REGISTER, "注册账号", SECONDARY);
     }
     fn lobby_view(&self, s: &mut Scene) {
-        s.field([30, 82, 264, 44]);
+        let input = [108, 82, 186, 44];
+        s.shape(input, 9, SECONDARY);
+        s.shape([109, 83, 184, 42], 8, FIELD);
+        s.hits.push((input, FOCUS_ROOM_FIELD));
         s.label(
-            [43, 82, 66, 44],
+            [30, 82, 74, 44],
             if self.creating {
                 "房间名"
             } else {

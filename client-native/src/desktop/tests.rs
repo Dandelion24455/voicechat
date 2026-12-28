@@ -114,7 +114,11 @@ fn desktop_lifecycle() -> Result<()> {
     app.event(Event::Rooms(app.rooms.clone()));
     assert!(app.page == Page::Lobby);
     render(&app.scene(), "lobby")?;
+    assert_eq!(app.scene().hit(60, 100), None);
+    assert_eq!(app.scene().hit(112, 86), Some(FOCUS_ROOM_FIELD));
     app.action(NEW_ROOM);
+    app.action(FOCUS_ROOM_FIELD);
+    render(&app.scene(), "create")?;
     assert_eq!(app.scene().hit(340, 100), Some(CREATE));
     app.action(BACK);
     assert_eq!(app.scene().hit(340, 100), Some(JOIN));
