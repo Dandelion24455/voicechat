@@ -1,6 +1,6 @@
 use super::{
     paint::*,
-    theme::{ACCENT, BG, FIELD, INK},
+    theme::{FIELD, INK},
     wide,
     worker::EVENTS,
 };
@@ -60,8 +60,8 @@ pub const VOLUME_WIDTH: i32 = 242;
 const FIELDS: [Box2; 6] = [
     [53, 144, 298, 22],
     [53, 236, 269, 22],
-    [121, 94, 159, 22],
-    [121, 94, 159, 22],
+    [129, 93, 152, 22],
+    [129, 93, 152, 22],
     [30, 137, 344, 180],
     [30, 206, 344, 180],
 ];
@@ -287,7 +287,8 @@ fn icon() -> HICON {
                 let active = (5..28).contains(&x)
                     && (x - 5) % 5 < 3
                     && (y - 16).abs() <= heights[bar as usize];
-                bits[(y * 32 + x) as usize] = 0xff000000 | if active { BG } else { ACCENT };
+                // Keep the v0.8.1 taskbar and tray artwork independent of the window theme.
+                bits[(y * 32 + x) as usize] = if active { 0xff1a1a1a } else { 0xffff7910 };
             }
         }
     }
@@ -313,6 +314,33 @@ pub struct Shell {
     has_tray: bool,
 }
 impl Shell {
+    pub fn copy_invite(&self, code: &str) -> bool {
+        use windows_sys::Win32::System::{DataExchange::*, Memory::*};
+        let data = wide(code);
+        // CF_UNICODETEXT requires movable memory. Windows owns it only on success.
+        unsafe {
+            let block = GlobalAlloc(GMEM_MOVEABLE, std::mem::size_of_val(data.as_slice()));
+            if block.is_null() {
+                return false;
+            }
+            let ptr = GlobalLock(block).cast::<u16>();
+            if ptr.is_null() {
+                GlobalFree(block);
+                return false;
+            }
+            ptr.copy_from_nonoverlapping(data.as_ptr(), data.len());
+            GlobalUnlock(block);
+            let mut copied = false;
+            if OpenClipboard(self.hwnd) != 0 {
+                copied = EmptyClipboard() != 0 && !SetClipboardData(13, block).is_null();
+                CloseClipboard();
+            }
+            if !copied {
+                GlobalFree(block);
+            }
+            copied
+        }
+    }
     pub fn create() -> Result<Option<Self>> {
         unsafe {
             SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);

@@ -88,6 +88,7 @@ fn desktop_lifecycle() -> Result<()> {
     assert!(!ctrl.muted());
     app.event(Event::Level(-19));
     render(&app.scene(), "call")?;
+    assert_eq!(app.scene().hit(110, 119), Some(COPY_INVITE));
     assert_eq!(app.scene().hit(320, 157), Some(DENOISE));
     app.action(DENOISE);
     assert!(!ctrl.denoise() && !Settings::load().denoise);
@@ -114,7 +115,7 @@ fn desktop_lifecycle() -> Result<()> {
     app.event(Event::Rooms(app.rooms.clone()));
     assert!(app.page == Page::Lobby);
     render(&app.scene(), "lobby")?;
-    assert_eq!(app.scene().hit(60, 100), None);
+    assert_eq!(app.scene().hit(60, 100), Some(FOCUS_ROOM_FIELD));
     assert_eq!(app.scene().hit(112, 86), Some(FOCUS_ROOM_FIELD));
     app.action(NEW_ROOM);
     app.action(FOCUS_ROOM_FIELD);

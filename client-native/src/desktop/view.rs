@@ -26,7 +26,7 @@ impl Scene {
 impl App {
     pub(super) fn scene(&self) -> Scene {
         let mut s = Scene::default();
-        s.shape([0, 59, WIDTH, 1], 0, 0x59412e);
+        s.shape([0, 58, WIDTH, 2], 0, LINE);
         s.brand([24, 10, 100, 40]);
         if matches!(self.page, Page::Login | Page::Lobby) {
             s.icon([282, 12, 34, 36], SETTINGS, "\u{e713}");
@@ -40,7 +40,9 @@ impl App {
             Page::Settings => self.settings_view(&mut s),
         }
         if !self.notice.is_empty() {
-            let c = if self.busy || self.notice.contains("正在") || self.notice.contains("已检测")
+            let c = if self.notice == "邀请码已复制" {
+                ACCENT
+            } else if self.busy || self.notice.contains("正在") || self.notice.contains("已检测")
             {
                 SECONDARY
             } else {
@@ -57,9 +59,9 @@ impl App {
         s
     }
     fn login_view(&self, s: &mut Scene) {
-        s.label([40, 100, 320, 26], "用户名", 14, INK);
+        s.label([40, 100, 320, 26], "用户名", 13, SECONDARY);
         s.field([40, 132, 324, 45]);
-        s.label([40, 192, 320, 26], "密码", 14, INK);
+        s.label([40, 192, 320, 26], "密码", 13, SECONDARY);
         s.field([40, 224, 324, 45]);
         s.icon(
             [325, 229, 34, 35],
@@ -98,27 +100,27 @@ impl App {
         s.link([142, 397, 120, 36], REGISTER, "注册账号", SECONDARY);
     }
     fn lobby_view(&self, s: &mut Scene) {
-        let input = [108, 82, 186, 44];
-        s.shape(input, 9, SECONDARY);
-        s.shape([109, 83, 184, 42], 8, FIELD);
+        let input = [30, 82, 266, 42];
+        s.field(input);
+        s.shape([116, 93, 1, 20], 0, EDGE);
         s.hits.push((input, FOCUS_ROOM_FIELD));
-        s.label(
-            [30, 82, 74, 44],
+        s.center(
+            [30, 82, 86, 42],
             if self.creating {
                 "房间名"
             } else {
                 "四位邀请码"
             },
-            13,
-            INK,
+            12,
+            SECONDARY,
         );
         s.button(
-            [305, 82, 69, 44],
+            [306, 82, 68, 42],
             if self.creating { CREATE } else { JOIN },
             if self.creating { "创建" } else { "加入" },
             ACCENT,
         );
-        s.heading([30, 155, 168, 36], "房间", 19);
+        s.heading([30, 155, 150, 36], "房间", 16);
         s.pages(157, self.offset, self.rooms.len(), 4);
         s.icon([186, 155, 32, 36], REFRESH, "\u{e72c}");
         s.link(
@@ -136,15 +138,15 @@ impl App {
             s.center([30, 258, 344, 55], "暂无房间", 14, SECONDARY)
         }
         for (i, r) in self.rooms.iter().enumerate().skip(self.offset).take(4) {
-            let y = 203 + 54 * (i - self.offset) as i32;
-            s.heading([31, y, 189, 53], &r.name, 14);
+            let y = 203 + 50 * (i - self.offset) as i32;
+            s.label([34, y, 186, 49], &r.name, 14, INK);
             if self.prefs.recent.first() == Some(&r.id) {
-                s.label([225, y, 41, 53], "上次", 12, SECONDARY)
+                s.label([225, y, 41, 49], "上次", 12, SECONDARY)
             }
-            s.label([290, y, 58, 53], &r.invite_code, 14, SECONDARY);
-            s.glyph([354, y, 20, 53], "\u{e76c}", 12, SECONDARY);
-            s.divider(y + 53);
-            s.hits.push(([30, y, 344, 53], ROOM_BASE + i as i32))
+            s.label([290, y, 58, 49], &r.invite_code, 13, SECONDARY);
+            s.glyph([354, y, 20, 49], "\u{e76c}", 12, SECONDARY);
+            s.divider(y + 49);
+            s.hits.push(([30, y, 344, 49], ROOM_BASE + i as i32))
         }
         s.link([22, 444, 74, 36], SIGNOUT, "切换账号", SECONDARY);
     }
@@ -154,17 +156,29 @@ impl App {
             .room
             .as_ref()
             .map_or("正在加入房间", |r| r.name.as_str());
-        s.heading([30, 72, 344, 36], name, 20);
+        s.label([30, 72, 344, 36], name, 19, INK);
         if let Some(r) = &self.room {
-            s.label([30, 108, 56, 25], "邀请码", 13, SECONDARY);
-            s.label([88, 108, 90, 25], &r.invite_code, 14, INK);
+            let chip = [30, 108, 133, 26];
+            s.field(chip);
+            s.label([40, 108, 44, 26], "邀请码", 12, SECONDARY);
+            s.label([86, 108, 48, 26], &r.invite_code, 13, INK);
+            s.glyph([137, 108, 18, 26], "\u{e8c8}", 13, SECONDARY);
+            s.hits.push((chip, COPY_INVITE));
         }
         let status = if self.ready {
             format!("在线 · {}", self.members.len())
         } else {
             "连接中…".into()
         };
-        s.label([30, 143, 175, 32], status, 13, SECONDARY);
+        if self.ready {
+            s.shape([30, 155, 7, 7], 3, 0x4cc38a);
+        }
+        s.label(
+            [if self.ready { 44 } else { 30 }, 143, 175, 32],
+            status,
+            12,
+            SECONDARY,
+        );
         let enabled = self.controls.as_ref().is_some_and(Controls::denoise);
         s.link(
             [287, 143, 94, 32],
@@ -224,6 +238,7 @@ impl App {
         if level > 0 {
             s.shape([VOLUME_X, 401, level, 4], 2, ACCENT)
         }
+        s.shape([VOLUME_X + VOLUME_WIDTH * 2 / 3, 398, 2, 10], 1, 0x594f48);
         s.shape([VOLUME_X + level - 7, 396, 14, 14], 7, ACCENT);
         s.hits
             .push(([VOLUME_X - 7, 388, VOLUME_WIDTH + 14, 30], SLIDER));
@@ -231,7 +246,11 @@ impl App {
             [328, 387, 50, 32],
             format!("{}%", self.prefs.volume),
             13,
-            SECONDARY,
+            if self.prefs.volume > 100 {
+                0xff5533
+            } else {
+                INK
+            },
         );
         s.button(
             [30, 436, 186, 44],
@@ -254,8 +273,8 @@ impl App {
             SECONDARY,
         );
         s.link([324, 63, 56, 35], BACK, "完成", ACCENT);
-        s.label([30, 109, 310, 23], "麦克风", 13, INK);
-        s.label([30, 178, 310, 23], "耳机与扬声器", 13, INK);
+        s.label([30, 109, 310, 23], "麦克风", 13, SECONDARY);
+        s.label([30, 178, 310, 23], "耳机与扬声器", 13, SECONDARY);
         s.button([30, 247, 344, 34], CHECK, "耳麦自检", FIELD);
         s.divider(288);
         for (i, (id, label, on)) in [

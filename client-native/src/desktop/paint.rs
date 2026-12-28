@@ -109,8 +109,9 @@ impl Scene {
             .find(|([a, b, w, h], _)| x >= *a && y >= *b && x < a + w && y < b + h)
             .map(|(_, id)| *id)
     }
-    pub fn field(&mut self, b: Box2) {
-        self.shape(b, 9, FIELD);
+    pub fn field(&mut self, [x, y, w, h]: Box2) {
+        self.shape([x, y, w, h], 9, EDGE);
+        self.shape([x + 1, y + 1, w - 2, h - 2], 8, FIELD);
     }
     pub fn link(&mut self, b: Box2, id: i32, text: &str, c: u32) {
         self.center(b, text, 13, c);

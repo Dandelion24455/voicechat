@@ -1,12 +1,13 @@
-// Orange/black pair and dark surface mixes from client-react/src/hooks/useTheme.ts.
-pub const BG: u32 = 0x1a1a1a;
-pub const FIELD: u32 = 0x482d18;
-pub const LINE: u32 = FIELD;
-pub const INK: u32 = 0xff7910;
-pub const SECONDARY: u32 = 0xa35314;
-pub const ACCENT: u32 = INK;
-pub const HOVER: u32 = 0xff9036;
-pub const ALERT: u32 = 0xff9966;
+// Warm charcoal surfaces, orange actions.
+pub const BG: u32 = 0x181716;
+pub const FIELD: u32 = 0x24211f;
+pub const EDGE: u32 = 0x3a3430;
+pub const LINE: u32 = 0x2d2825;
+pub const INK: u32 = 0xf2ece6;
+pub const SECONDARY: u32 = 0xa69c93;
+pub const ACCENT: u32 = 0xff7910;
+pub const HOVER: u32 = 0xff9138;
+pub const ALERT: u32 = 0xff655a;
 
 pub fn action_color(progress: u32) -> u32 {
     let p = progress.min(100);

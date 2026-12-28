@@ -49,6 +49,7 @@ const DENOISE_ERROR: &str = "RNNoise 不可用，已切回原声";
 const DENOISE: i32 = 26;
 const AEC: i32 = 29;
 const FOCUS_ROOM_FIELD: i32 = 30;
+const COPY_INVITE: i32 = 31;
 const ROOM_BASE: i32 = 100;
 
 struct App {
@@ -433,6 +434,15 @@ impl App {
                 _ => {}
             },
             Page::Call => match id {
+                COPY_INVITE => {
+                    if let Some(room) = &self.room {
+                        self.notice = if self.shell.copy_invite(&room.invite_code) {
+                            "邀请码已复制"
+                        } else {
+                            "复制失败，请重试"
+                        };
+                    }
+                }
                 MUTE => {
                     if let Some(c) = &self.controls {
                         c.toggle_with_cue();
