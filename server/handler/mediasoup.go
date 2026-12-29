@@ -20,7 +20,7 @@ type MediasoupHandler struct {
 // mintMediasoupToken issues a short-lived, room-scoped JWT. The mediasoup
 // server verifies signature AND that the roomId claim matches the room being
 // connected, so a valid login token alone can no longer open any room.
-func mintMediasoupToken(cfg *config.Config, roomID, userID, playerID, username string) (string, error) {
+func mintMediasoupToken(cfg *config.Config, roomID, userID, playerID, username, sid string) (string, error) {
 	now := time.Now()
 	claims := jwt.MapClaims{
 		"user_id":   userID,
@@ -29,6 +29,9 @@ func mintMediasoupToken(cfg *config.Config, roomID, userID, playerID, username s
 		"roomId":    roomID,
 		"iat":       now.Unix(),
 		"exp":       now.Add(5 * time.Minute).Unix(),
+	}
+	if sid != "" {
+		claims["sid"] = sid
 	}
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(cfg.JWTSecret))
 }
@@ -48,13 +51,12 @@ func (h *MediasoupHandler) GetConnectionInfo(c *gin.Context) {
 		return
 	}
 
-	scoped, err := mintMediasoupToken(h.Cfg, roomID, userID, c.GetString("player_id"), c.GetString("username"))
+	scoped, err := mintMediasoupToken(h.Cfg, roomID, userID, c.GetString("player_id"), c.GetString("username"), c.GetString("sid"))
 	if err != nil {
 		log.Printf("mint mediasoup token: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "token issue failed"})
 		return
 	}
-
 
 	wsHost := h.Cfg.MediasoupWSHost
 	wsPort := h.Cfg.MediasoupWSPort

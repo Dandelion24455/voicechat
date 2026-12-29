@@ -2,6 +2,10 @@
 
 当前维护 Windows x64 原生 GUI 和共用语音核心，保留 --cli。请使用中文，保持服务端、部署、网页和原桌面客户端不变。先读 CHANGELOG.md、WINDOWS.md、COMPATIBILITY.md。使用 build-windows.ps1 验证源码，prebuilt/windows-x64/puff.exe 为当前桌面快照。不要提交本机账号、密码、录音或 target 构建目录。
 
+## 当前进度 · v0.9.0
+
+请在 Windows 验证旧凭据清理、首次登录、重启自动登录、切换账号和撤销后的重新登录。需要配套新版服务端。预览包为 GNU 交叉编译，正式构建仍用 MSVC。
+
 ## 当前进度 · v0.8.0
 
 以 CHANGELOG.md 和 BENCHMARK.md 顶部为准。已实现默认语音增强、独立可选 AEC、接收队列积压控制。下一步优先验证两台机器的端到端延迟、游戏满载、长周期抖动和多人双讲。接收端见 src/audio/playout.rs，合成弱网测试见 src/rtc.rs。下方早期路线保留作为历史背景。

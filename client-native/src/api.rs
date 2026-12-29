@@ -66,7 +66,9 @@ impl Api {
     }
 
     pub async fn login(&mut self, username: &str, password: &str) -> Result<()> {
-        self.authenticate(username, password, false).await
+        self.authenticate(username, password, false, false)
+            .await
+            .map(|_| ())
     }
 
     pub async fn authenticate(
@@ -74,12 +76,25 @@ impl Api {
         username: &str,
         password: &str,
         register: bool,
-    ) -> Result<()> {
+        remember: bool,
+    ) -> Result<Option<String>> {
         let data = self
             .request(
                 if register { "register" } else { "login" },
-                Some(json!({"username":username,"password":password})),
+                Some(json!({"username":username.trim(),"password":password,"remember":remember})),
             )
+            .await?;
+        self.token = text(&data, "token")?.into();
+        Ok(data["refresh_token"]
+            .as_str()
+            .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            .map(str::to_owned))
+    }
+
+    #[cfg(windows)]
+    pub async fn refresh(&mut self, secret: &str) -> Result<()> {
+        let data = self
+            .request("refresh", Some(json!({"refresh_token":secret})))
             .await?;
         self.token = text(&data, "token")?.into();
         Ok(())

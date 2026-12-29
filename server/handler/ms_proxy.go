@@ -12,9 +12,9 @@ import (
 )
 
 const (
-	msProxyDialTimeout   = 5 * time.Second
-	msProxyIdleTimeout   = 120 * time.Second
-	msProxyMaxLifetime   = 15 * time.Minute
+	msProxyDialTimeout = 5 * time.Second
+	msProxyIdleTimeout = 120 * time.Second
+	msProxyMaxLifetime = 15 * time.Minute
 )
 
 var msDialer = websocket.Dialer{
@@ -37,7 +37,7 @@ func (h *MediasoupHandler) ProxyMediasoupWS(c *gin.Context) {
 		return
 	}
 
-	scoped, err := mintMediasoupToken(h.Cfg, roomID, userID, c.GetString("player_id"), c.GetString("username"))
+	scoped, err := mintMediasoupToken(h.Cfg, roomID, userID, c.GetString("player_id"), c.GetString("username"), c.GetString("sid"))
 	if err != nil {
 		log.Printf("[ms-proxy] mint token: %v", err)
 		c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "token issue failed"})

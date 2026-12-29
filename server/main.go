@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -51,7 +52,10 @@ func main() {
 		}()
 	}
 
-	r := gin.Default()
+	r := gin.New()
+	r.Use(gin.LoggerWithFormatter(func(p gin.LogFormatterParams) string {
+		return fmt.Sprintf("%s %s %d %v\n", p.Method, p.Request.URL.Path, p.StatusCode, p.Latency)
+	}), gin.Recovery())
 	r.Use(middleware.CORS(cfg.AllowedOrigins))
 	r.GET("/api/health", healthH.Check)
 
@@ -72,8 +76,10 @@ func main() {
 
 	api := r.Group("/api")
 	{
-		api.POST("/register", authH.Register)
-		api.POST("/login", authH.Login)
+		api.POST("/register", middleware.Limit(rdb, 10), authH.Register)
+		api.POST("/login", middleware.Limit(rdb, 30), authH.Login)
+		api.POST("/refresh", middleware.Limit(rdb, 60), authH.Refresh)
+		api.POST("/session/revoke", middleware.Limit(rdb, 60), authH.Revoke)
 
 		auth := api.Group("", middleware.Auth(cfg.JWTSecret, rdb))
 		{

@@ -132,20 +132,14 @@ pub fn run(tray: bool) -> Result<()> {
     let worker = Worker::start(shell.hwnd as usize);
     let mut app = new_app(shell, worker, Settings::load(), store::startup());
     app.change(Page::Login);
-    if app.prefs.remember
-        && let Some((name, password)) = store::read()
+    if store::clear_legacy().is_err() {
+        app.notice = "旧密码删除失败，请检查 Windows 凭据管理器";
+        app.shell.show();
+    } else if app.prefs.remember
+        && let Some((name, session)) = store::read()
     {
         app.shell.set(EDIT_USER, &name);
-        app.submit(
-            Request::Login {
-                name,
-                password,
-                register: false,
-                remember: true,
-                automatic: true,
-            },
-            "正在自动登录…",
-        );
+        app.submit(Request::Resume { name, session }, "正在自动登录…");
         if tray {
             app.shell.hide()
         } else {
@@ -374,7 +368,6 @@ impl App {
                             password,
                             register: id == REGISTER,
                             remember: self.prefs.remember,
-                            automatic: false,
                         },
                         if id == REGISTER {
                             "正在注册…"
@@ -519,7 +512,7 @@ impl App {
                 self.submit(
                     Request::List,
                     if failed {
-                        "凭据保存失败，仅本次登录有效"
+                        "自动登录不可用，仅本次登录有效"
                     } else {
                         "正在获取房间…"
                     },

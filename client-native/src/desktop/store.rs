@@ -12,7 +12,7 @@ const KEY: &str = r"Software\Puff\Native";
 #[cfg(not(test))]
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 #[cfg(not(test))]
-const TARGET: &str = "Puff.Native/https://dandelions.fun";
+const LEGACY: &str = "Puff.Native/https://dandelions.fun";
 
 // Tests must never access the real startup key or account.
 #[cfg(test)]
@@ -20,7 +20,12 @@ pub const KEY: &str = r"Software\Puff\Native_Test_89332c11";
 #[cfg(test)]
 const RUN: &str = KEY;
 #[cfg(test)]
-const TARGET: &str = "Puff.UnitTest.89332c11/localhost";
+const LEGACY: &str = "Puff.UnitTest.89332c11/localhost";
+
+#[cfg(not(test))]
+const TARGET: &str = "Puff.Native/session-v1/https://dandelions.fun";
+#[cfg(test)]
+const TARGET: &str = "Puff.UnitTest.89332c11/session-v1/localhost";
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -113,10 +118,10 @@ pub fn set_startup(enabled: bool) -> io::Result<()> {
 
 // Only the desktop client, bound to a fixed HTTPS origin, may read this entry.
 // The password is never part of Settings, command-line arguments or log messages.
-pub fn remember(name: &str, password: &str) -> io::Result<()> {
+pub fn remember(name: &str, session: &str) -> io::Result<()> {
     let mut target = wide(TARGET);
     let mut user = wide(name);
-    let mut blob = password.as_bytes().to_vec();
+    let mut blob = session.as_bytes().to_vec();
     let cred = CREDENTIALW {
         Type: CRED_TYPE_GENERIC,
         TargetName: target.as_mut_ptr(),
@@ -133,9 +138,15 @@ pub fn remember(name: &str, password: &str) -> io::Result<()> {
     Ok(())
 }
 pub fn forget() -> io::Result<()> {
+    delete(TARGET)
+}
+pub fn clear_legacy() -> io::Result<()> {
+    delete(LEGACY)
+}
+fn delete(target: &str) -> io::Result<()> {
     // SAFETY: the temporary UTF-16 name is NUL terminated and valid for this call.
     unsafe {
-        if CredDeleteW(wide(TARGET).as_ptr(), CRED_TYPE_GENERIC, 0) == 0
+        if CredDeleteW(wide(target).as_ptr(), CRED_TYPE_GENERIC, 0) == 0
             && GetLastError() != ERROR_NOT_FOUND
         {
             return Err(io::Error::last_os_error());
@@ -157,6 +168,9 @@ pub fn read() -> Option<(String, String)> {
             }
             let name = windows::core::PCWSTR(c.UserName).to_string().ok()?;
             let pass = std::slice::from_raw_parts(c.CredentialBlob, c.CredentialBlobSize as usize);
+            if pass.len() != 64 || !pass.iter().all(u8::is_ascii_hexdigit) {
+                return None;
+            }
             Some((name, std::str::from_utf8(pass).ok()?.to_owned()))
         })();
         CredFree(raw.cast());

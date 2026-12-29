@@ -89,7 +89,7 @@ impl App {
         s.label([64, 280, 118, 38], "自动登录", 13, INK);
         s.hits.push(([40, 280, 106, 38], REMEMBER));
         if self.prefs.remember {
-            s.label([233, 280, 131, 38], "密码由 Windows 保存", 12, SECONDARY)
+            s.label([233, 280, 131, 38], "仅保存会话凭据", 12, SECONDARY)
         }
         s.button(
             [40, 342, 324, 44],

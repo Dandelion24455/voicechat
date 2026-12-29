@@ -17,16 +17,19 @@ async fn local_account_and_rooms() -> Result<()> {
         let token = json!({"token":"fake-local-session"});
         let ok = json!({"ok":true});
         let cases = [
-            ("POST /api/register", 201, token.clone()),
+            (
+                "POST /api/register",
+                201,
+                json!({"token":"fake-local-session","refresh_token":"a".repeat(64)}),
+            ),
             ("GET /api/rooms ", 401, json!({})),
-            ("POST /api/login", 200, token.clone()),
+            ("POST /api/refresh", 200, token.clone()),
             ("GET /api/rooms ", 200, json!([room.clone()])),
             ("POST /api/rooms ", 201, room),
             ("POST /api/rooms/join-by-code", 200, joined.clone()),
             ("POST /api/rooms/test-1/join", 200, joined),
-            ("POST /api/logout", 200, ok.clone()),
-            ("POST /api/login", 200, token),
-            ("POST /api/logout", 200, ok),
+            ("POST /api/refresh", 200, token),
+            ("POST /api/session/revoke", 200, ok),
         ];
         for (expected, status, response) in cases {
             let (mut stream, _) = server.accept().unwrap();
@@ -54,7 +57,10 @@ async fn local_account_and_rooms() -> Result<()> {
             }
             let request = std::str::from_utf8(&buf).unwrap();
             assert!(request.starts_with(expected));
-            if !expected.ends_with("login") && !expected.ends_with("register") {
+            if expected.ends_with("refresh") || expected.ends_with("revoke") {
+                assert!(request.contains(&"a".repeat(64)) && !request.contains("test-only-123"));
+            }
+            if !expected.ends_with("refresh") && !expected.ends_with("register") {
                 assert!(
                     request
                         .to_ascii_lowercase()
@@ -93,7 +99,6 @@ async fn local_account_and_rooms() -> Result<()> {
                 password: "test-only-123".into(),
                 register: true,
                 remember: true,
-                automatic: false,
             },
             &ui,
         )
@@ -109,18 +114,9 @@ async fn local_account_and_rooms() -> Result<()> {
         assert_eq!(client.join(target).await?.invite_code, "A2B3")
     }
     client.close().await;
-    let (name, password) = store::read().context("login must survive normal exit")?;
+    let (name, session) = store::read().context("login must survive normal exit")?;
     client
-        .handle(
-            Request::Login {
-                name,
-                password,
-                register: false,
-                remember: true,
-                automatic: true,
-            },
-            &ui,
-        )
+        .handle(Request::Resume { name, session }, &ui)
         .await?;
     assert!(matches!(rx.try_recv(), Ok(Event::Logged(_, true, true))));
     client.handle(Request::Logout, &ui).await?;

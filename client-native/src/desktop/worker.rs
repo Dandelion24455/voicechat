@@ -48,7 +48,10 @@ pub enum Request {
         password: String,
         register: bool,
         remember: bool,
-        automatic: bool,
+    },
+    Resume {
+        name: String,
+        session: String,
     },
     List,
     Check(Devices),
@@ -162,6 +165,7 @@ impl Worker {
                     if let Err(e) = result {
                         if unauthorized(&e) && !auth {
                             client.api = None;
+                            client.session = None;
                             ui.emit(Event::SignedOut(store::forget().is_ok()));
                         }
                         ui.emit(Event::Error(if test {
@@ -195,6 +199,7 @@ fn message(e: &anyhow::Error, login: bool) -> &'static str {
         Some(401) => "登录已过期，请重新登录",
         Some(404) => "房间不存在，请检查邀请码或刷新列表",
         Some(409) => "该用户名已注册，请直接登录",
+        Some(503) => "登录服务暂不可用，请稍后重试",
         Some(429) => "操作过于频繁，请稍后再试",
         Some(400) => "请检查用户名、密码或房间格式",
         _ if e.is::<crate::AudioFailure>() => "音频设备不可用，请检查设置",
@@ -207,8 +212,7 @@ struct Client {
     #[cfg(test)]
     origin: String,
     api: Option<Api>,
-    name: String,
-    remembered: bool,
+    session: Option<String>,
 }
 impl Client {
     fn new_api(&self) -> Result<Api> {
@@ -219,24 +223,25 @@ impl Client {
         Api::new(ORIGIN)
     }
     async fn close(&mut self) {
-        if let Some(api) = self.api.take() {
+        if self.session.is_none()
+            && let Some(api) = self.api.take()
+        {
             let _ = tokio::time::timeout(Duration::from_secs(2), api.logout()).await;
         }
+        self.api = None;
+        self.session = None;
     }
     async fn renew(&mut self) -> Result<()> {
-        ensure!(self.remembered, "session expired");
-        let (name, pass) = store::read()
-            .filter(|(u, _)| u == &self.name)
-            .context("session expired")?;
+        let secret = self.session.as_deref().context("session expired")?;
         let mut fresh = self.new_api()?;
-        fresh.login(&name, &pass).await?;
+        fresh.refresh(secret).await?;
         self.api = Some(fresh);
         Ok(())
     }
     async fn request(&mut self, path: &str, body: Option<Value>) -> Result<Value> {
         let api = self.api.as_ref().context("not logged in")?;
         match api.request(path, body.clone()).await {
-            Err(e) if unauthorized(&e) && self.remembered => {
+            Err(e) if unauthorized(&e) && self.session.is_some() => {
                 self.renew().await?;
                 self.api.as_ref().unwrap().request(path, body).await
             }
@@ -266,45 +271,38 @@ impl Client {
     }
     async fn handle(&mut self, task: Request, ui: &Sink) -> Result<()> {
         match task {
+            Request::Resume { name, session } => {
+                let mut api = self.new_api()?;
+                for retry in 0..=3 {
+                    match api.refresh(&session).await {
+                        Err(e) if retry < 3 && !crate::api::permanent_error(&e) => {
+                            tokio::time::sleep(Duration::from_secs(1 << retry)).await
+                        }
+                        Err(e) => return Err(e),
+                        Ok(()) => break,
+                    }
+                }
+                self.session = Some(session);
+                self.api = Some(api);
+                ui.emit(Event::Logged(name, true, true));
+            }
             Request::Login {
                 name,
                 password,
                 register,
                 remember,
-                automatic,
             } => {
                 let mut api = self.new_api()?;
-                let mut retry = 0;
-                loop {
-                    match api.authenticate(&name, &password, register).await {
-                        Err(e) if automatic && retry < 3 && !crate::api::permanent_error(&e) => {
-                            tokio::time::sleep(Duration::from_secs(1 << retry)).await;
-                            retry += 1;
-                        }
-                        Err(e) => {
-                            if automatic && unauthorized(&e) {
-                                let _ = store::forget();
-                            }
-                            return Err(e);
-                        }
-                        Ok(()) => break,
-                    }
-                }
-                let saved = if remember {
-                    if automatic || store::remember(&name, &password).is_ok() {
-                        true
-                    } else {
-                        store::forget()?;
-                        false
-                    }
-                } else {
+                let secret = api
+                    .authenticate(&name, &password, register, remember)
+                    .await?;
+                drop(password);
+                self.session = secret.filter(|s| remember && store::remember(&name, s).is_ok());
+                if self.session.is_none() {
                     store::forget()?;
-                    false
-                };
+                }
                 self.api = Some(api);
-                self.name = name.clone();
-                self.remembered = saved;
-                ui.emit(Event::Logged(name, automatic, saved));
+                ui.emit(Event::Logged(name, false, self.session.is_some()));
             }
             Request::List => {
                 let rows: Vec<Room> = serde_json::from_value(self.request("rooms", None).await?)?;
@@ -325,7 +323,7 @@ impl Client {
                         {
                             Err(e)
                                 if unauthorized(&e)
-                                    && self.remembered
+                                    && self.session.is_some()
                                     && renewed.is_none_or(|at: std::time::Instant| {
                                         at.elapsed() >= Duration::from_secs(60)
                                     }) =>
@@ -351,8 +349,26 @@ impl Client {
             }
             Request::Logout => {
                 let cleared = store::forget().is_ok();
-                self.close().await;
+                let session = self.session.take();
+                let revoked = if let Some(api) = self.api.take() {
+                    tokio::time::timeout(Duration::from_secs(3), async {
+                        if let Some(secret) = session {
+                            api.request("session/revoke", Some(json!({"refresh_token":secret})))
+                                .await?;
+                            Ok(())
+                        } else {
+                            api.logout().await
+                        }
+                    })
+                    .await
+                    .is_ok_and(|r| r.is_ok())
+                } else {
+                    true
+                };
                 ui.emit(Event::SignedOut(cleared));
+                if !revoked && cleared {
+                    ui.emit(Event::Error("已在本机退出，未能确认服务端注销"));
+                }
             }
             Request::Exit => {}
         }
