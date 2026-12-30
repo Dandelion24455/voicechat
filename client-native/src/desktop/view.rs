@@ -72,6 +72,23 @@ impl App {
                 "\u{e890}"
             },
         );
+        if self.registering {
+            s.label([40, 284, 320, 26], "确认密码", 13, SECONDARY);
+            s.field([40, 316, 324, 45]);
+            s.button(
+                [40, 384, 324, 44],
+                LOGIN,
+                if self.busy { "请稍候…" } else { "注册" },
+                ACCENT,
+            );
+            s.link(
+                [102, 436, 200, 36],
+                REGISTER,
+                "已有账号，返回登录",
+                SECONDARY,
+            );
+            return;
+        }
         s.shape(
             [40, 291, 16, 16],
             4,

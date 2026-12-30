@@ -31,6 +31,7 @@ enum Page {
 }
 const LOGIN: i32 = 10;
 const REGISTER: i32 = 11;
+const SESSION_ONLY: &str = "自动登录不可用，仅本次登录有效";
 const REMEMBER: i32 = 12;
 const SETTINGS: i32 = 13;
 const SIGNOUT: i32 = 14;
@@ -58,6 +59,7 @@ struct App {
     prefs: Settings,
     page: Page,
     revealed: bool,
+    registering: bool,
     creating: bool,
     notice: &'static str,
     busy: bool,
@@ -105,6 +107,7 @@ fn new_app(shell: Shell, worker: Worker, prefs: Settings, starting: bool) -> App
         prefs,
         page: Page::Login,
         revealed: false,
+        registering: false,
         creating: false,
         notice: "",
         busy: false,
@@ -192,12 +195,19 @@ impl App {
     }
     fn change(&mut self, page: Page) {
         self.mask_password();
+        if self.page == Page::Login {
+            self.shell.set(EDIT_PASS, "");
+            self.shell.set(EDIT_CONFIRM, "");
+        }
         self.creating = false;
         self.page = page;
         self.notice = "";
         self.busy = false;
         self.offset = 0;
         match page {
+            Page::Login if self.registering => {
+                self.shell.fields(&[EDIT_USER, EDIT_PASS, EDIT_CONFIRM])
+            }
             Page::Login => self.shell.fields(&[EDIT_USER, EDIT_PASS]),
             Page::Lobby => self.shell.fields(&[EDIT_CODE]),
             Page::Settings => {
@@ -219,6 +229,7 @@ impl App {
             Page::Call => "Puff · 麦克风已开启",
             Page::Lobby => "Puff · 房间大厅",
             Page::Settings => "Puff · 设置",
+            Page::Login if self.registering => "Puff · 注册",
             Page::Login => "Puff · 登录",
         })
     }
@@ -345,7 +356,11 @@ impl App {
                     self.revealed = !self.revealed;
                     self.shell.reveal(self.revealed);
                 }
-                LOGIN | REGISTER | ENTER => {
+                REGISTER | BACK if id == REGISTER || self.registering => {
+                    self.registering = !self.registering;
+                    self.change(Page::Login);
+                }
+                LOGIN | ENTER => {
                     self.mask_password();
                     let name = self.shell.get(EDIT_USER).trim().to_string();
                     let password = self.shell.get(EDIT_PASS);
@@ -353,7 +368,7 @@ impl App {
                         self.notice = "请填写用户名和密码";
                         return;
                     }
-                    if id == REGISTER
+                    if self.registering
                         && (!(2..=32).contains(&name.chars().count())
                             || password.chars().count() < 6
                             || password.len() > 72)
@@ -361,22 +376,29 @@ impl App {
                         self.notice = "用户名 2–32 字，密码至少 6 字且不超过 72 字节";
                         return;
                     }
-                    self.shell.set(EDIT_PASS, "");
+                    if password.len() > 72 {
+                        self.notice = "密码不能超过 72 字节";
+                        return;
+                    }
+                    if self.registering && password != self.shell.get(EDIT_CONFIRM) {
+                        self.notice = "两次输入的密码不一致";
+                        return;
+                    }
                     self.submit(
                         Request::Login {
                             name,
                             password,
-                            register: id == REGISTER,
-                            remember: self.prefs.remember,
+                            register: self.registering,
+                            remember: !self.registering && self.prefs.remember,
                         },
-                        if id == REGISTER {
+                        if self.registering {
                             "正在注册…"
                         } else {
                             "正在登录…"
                         },
                     );
                 }
-                REMEMBER => {
+                REMEMBER if !self.registering => {
                     if self.prefs.remember && store::forget().is_err() {
                         self.notice = "无法移除本机凭据";
                         return;
@@ -502,8 +524,12 @@ impl App {
     fn event(&mut self, event: Event) -> bool {
         match event {
             Event::Logged(name, auto, saved) => {
-                let failed = self.prefs.remember && !saved;
+                let failed = !self.registering && self.prefs.remember && !saved;
+                self.registering = false;
                 self.prefs.remember = saved;
+                if !saved {
+                    self.prefs.autojoin = false;
+                }
                 self.prefs.account(&name);
                 self.user = name;
                 self.auto = auto;
@@ -512,7 +538,7 @@ impl App {
                 self.submit(
                     Request::List,
                     if failed {
-                        "自动登录不可用，仅本次登录有效"
+                        SESSION_ONLY
                     } else {
                         "正在获取房间…"
                     },
@@ -526,7 +552,7 @@ impl App {
                 self.rooms = rows;
                 self.busy = false;
                 self.offset = 0;
-                if !self.notice.starts_with("凭据") {
+                if self.notice != SESSION_ONLY {
                     self.notice = ""
                 }
                 if std::mem::take(&mut self.auto)

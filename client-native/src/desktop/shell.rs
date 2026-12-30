@@ -47,19 +47,21 @@ pub const PREVIOUS: i32 = 8;
 pub const NEXT: i32 = 9;
 pub const EDIT_USER: usize = 0;
 pub const EDIT_PASS: usize = 1;
-pub const EDIT_CODE: usize = 2;
-pub const EDIT_ROOM: usize = 3;
-pub const INPUT: usize = 4;
-pub const OUTPUT: usize = 5;
+pub const EDIT_CONFIRM: usize = 2;
+pub const EDIT_CODE: usize = 3;
+pub const EDIT_ROOM: usize = 4;
+pub const INPUT: usize = 5;
+pub const OUTPUT: usize = 6;
 pub const SLIDER: i32 = 27;
 pub const SAVE_VOLUME: i32 = 28;
 pub const VOLUME_BASE: i32 = 10000;
 pub const VOLUME_END: i32 = VOLUME_BASE + 150;
 pub const VOLUME_X: i32 = 73;
 pub const VOLUME_WIDTH: i32 = 242;
-const FIELDS: [Box2; 6] = [
+const FIELDS: [Box2; 7] = [
     [53, 144, 298, 22],
     [53, 236, 269, 22],
+    [53, 328, 298, 22],
     [129, 93, 152, 22],
     [129, 93, 152, 22],
     [30, 137, 344, 180],
@@ -307,7 +309,7 @@ fn icon() -> HICON {
 pub struct Shell {
     pub hwnd: HWND,
     pub hidden: bool,
-    edits: [HWND; 6],
+    edits: [HWND; 7],
     font: HFONT,
     dpi: i32,
     tray: NOTIFYICONDATAW,
@@ -383,11 +385,11 @@ impl Shell {
             ensure!(!hwnd.is_null(), "window creation");
             let round = 2u32;
             DwmSetWindowAttribute(hwnd, 33, (&round as *const u32).cast(), 4);
-            let mut edits = [null_mut(); 6];
+            let mut edits = [null_mut(); 7];
             for (i, field) in edits.iter_mut().enumerate() {
                 let (class, style) = match i {
                     INPUT | OUTPUT => (w!("COMBOBOX"), CBS_DROPDOWNLIST as u32 | WS_VSCROLL),
-                    EDIT_PASS => (w!("EDIT"), (ES_PASSWORD | ES_AUTOHSCROLL) as u32),
+                    EDIT_PASS | EDIT_CONFIRM => (w!("EDIT"), (ES_PASSWORD | ES_AUTOHSCROLL) as u32),
                     EDIT_CODE => (w!("EDIT"), (ES_UPPERCASE | ES_AUTOHSCROLL) as u32),
                     _ => (w!("EDIT"), ES_AUTOHSCROLL as u32),
                 };
@@ -407,7 +409,7 @@ impl Shell {
                 );
                 ensure!(!field.is_null(), "input field");
                 if i < INPUT {
-                    SendMessageW(*field, EM_SETLIMITTEXT, [64, 256, 4, 64][i], 0);
+                    SendMessageW(*field, EM_SETLIMITTEXT, [64, 256, 256, 4, 64][i], 0);
                 }
             }
             let mut shell = Self {
@@ -632,6 +634,12 @@ impl Shell {
                         13 => {
                             if GetFocus() == self.edits[EDIT_USER] {
                                 SetFocus(self.edits[EDIT_PASS]);
+                                continue;
+                            }
+                            if GetFocus() == self.edits[EDIT_PASS]
+                                && IsWindowVisible(self.edits[EDIT_CONFIRM]) != 0
+                            {
+                                SetFocus(self.edits[EDIT_CONFIRM]);
                                 continue;
                             }
                             return ENTER;

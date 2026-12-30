@@ -119,7 +119,10 @@ pub fn set_startup(enabled: bool) -> io::Result<()> {
 // Only the desktop client, bound to a fixed HTTPS origin, may read this entry.
 // The password is never part of Settings, command-line arguments or log messages.
 pub fn remember(name: &str, session: &str) -> io::Result<()> {
-    let mut target = wide(TARGET);
+    write_credential(TARGET, name, session)
+}
+fn write_credential(key: &str, name: &str, session: &str) -> io::Result<()> {
+    let mut target = wide(key);
     let mut user = wide(name);
     let mut blob = session.as_bytes().to_vec();
     let cred = CREDENTIALW {
@@ -176,6 +179,28 @@ pub fn read() -> Option<(String, String)> {
         CredFree(raw.cast());
         pair
     }
+}
+
+#[test]
+#[ignore = "uses a disposable Windows credential"]
+fn migrate_old_password() {
+    fn exists() -> bool {
+        let mut raw = std::ptr::null_mut();
+        unsafe {
+            if CredReadW(wide(LEGACY).as_ptr(), CRED_TYPE_GENERIC, 0, &mut raw) == 0 {
+                assert_eq!(GetLastError(), ERROR_NOT_FOUND);
+                return false;
+            }
+            CredFree(raw.cast());
+            true
+        }
+    }
+    assert!(!exists());
+    write_credential(LEGACY, "demo", "test-only-123").unwrap();
+    assert!(exists());
+    clear_legacy().unwrap();
+    assert!(!exists());
+    clear_legacy().unwrap();
 }
 
 #[test]

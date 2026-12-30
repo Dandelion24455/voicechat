@@ -18,7 +18,7 @@ Windows 原生编译可使用安装了 Visual Studio C++ 桌面工具、Windows 
 
 脚本会测试、构建并运行 --help 检查。程序生成在 target/x86_64-pc-windows-msvc/release/puff.exe。prebuilt 根目录的旧程序为原 GNU 版控制台快照，不包含 GUI。若 Opus 卡在 MSBuild，可在当前 PowerShell 设置 `$env:CARGO_BUILD_JOBS='1'` 和 `$env:MSBUILDDISABLENODEREUSE='1'` 再试。
 
-两项独立的 Windows 集成测试需要可交互的桌面、本机回环网络和测试凭据存储。测试使用专用凭据名、临时注册表项和模拟 HTTP 响应，不写入实际的开机启动项。请在普通 Windows 用户环境运行。
+三项独立的 Windows 集成测试需要可交互的桌面、本机回环网络和测试凭据存储。测试使用专用凭据名、临时注册表项和模拟 HTTP 响应，不写入实际的开机启动项。请在普通 Windows 用户环境运行。
 
 ```powershell
 cargo test --release --locked --target x86_64-pc-windows-msvc desktop:: -- --ignored --test-threads=1

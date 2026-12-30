@@ -38,6 +38,40 @@ fn desktop_lifecycle() -> Result<()> {
     assert_eq!(scene.hit(200, 365), Some(LOGIN));
     assert_eq!(scene.hit(297, 30), Some(SETTINGS));
     render(&scene, "login")?;
+    app.action(REGISTER);
+    assert!(app.registering && tasks.try_recv().is_err());
+    assert_eq!(app.scene().hit(180, 405), Some(LOGIN));
+    render(&app.scene(), "register")?;
+    app.shell.set(EDIT_USER, " Alice ");
+    app.shell.set(EDIT_PASS, "test-only-123");
+    app.shell.set(EDIT_CONFIRM, "different");
+    app.action(ENTER);
+    assert!(tasks.try_recv().is_err() && app.notice.contains("不一致"));
+    app.shell.set(EDIT_CONFIRM, "test-only-123");
+    app.action(ENTER);
+    assert!(
+        matches!(tasks.try_recv(),Ok(Request::Login {name,register:true,remember:false,..}) if name=="Alice")
+    );
+    app.event(Event::Error("该用户名已注册，请直接登录"));
+    assert_eq!(app.shell.get(EDIT_PASS), "test-only-123");
+    app.action(BACK);
+    assert!(
+        !app.registering
+            && app.shell.get(EDIT_CONFIRM).is_empty()
+            && app.shell.get(EDIT_PASS).is_empty()
+    );
+    app.shell.set(EDIT_PASS, "test-only-123");
+    app.action(ENTER);
+    assert!(matches!(
+        tasks.try_recv(),
+        Ok(Request::Login {
+            register: false,
+            remember: true,
+            ..
+        })
+    ));
+    app.event(Event::Error("登录失败"));
+    assert_eq!(app.shell.get(EDIT_PASS), "test-only-123");
     app.action(REVEAL);
     assert!(app.revealed);
     app.action(SETTINGS);
@@ -126,6 +160,10 @@ fn desktop_lifecycle() -> Result<()> {
     assert!(tasks.try_recv().is_err());
     app.event(Event::SignedOut(true));
     assert!(app.rooms.is_empty());
+    app.event(Event::Logged("Alice".into(), false, false));
+    assert!(matches!(tasks.try_recv(), Ok(Request::List)));
+    app.event(Event::Rooms(vec![]));
+    assert_eq!(app.notice, SESSION_ONLY);
     Ok(())
 }
 
